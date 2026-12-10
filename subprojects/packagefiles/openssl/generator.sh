@@ -33,6 +33,13 @@ python3 ../../../generate_def.py < openssl/util/libssl.num > ../../../ssl.def
 rm -rf config/archs
 LANG=C make -C config
 
+# generate Windows resource files for version information on the two dlls
+# set SOURCE_DATE_EPOCH for reproducible builds
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C openssl log -1 --format=%ct)}"
+for library in libcrypto libssl; do
+    perl -Iconfig/archs/VC-WIN64A/no-asm openssl/util/mkrc.pl "$library" > "../../../$library.rc"
+done
+
 # Copy generated files back into correct place
 cmd='mkdir -p ../../../generated-$(dirname "$1"); cp "$1" ../../../generated-"$1"'
 find config/archs -name 'meson.build' -exec sh -c "$cmd" _ignored {} \;

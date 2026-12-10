@@ -364,6 +364,13 @@ if get_option('default_library') in ['shared', 'both']
   ]
 endif
 
+# add version information on Windows
+if is_windows
+  windows_module = import('windows')
+  libcrypto_sources += windows_module.compile_resources('libcrypto.rc')
+  libssl_sources += windows_module.compile_resources('libssl.rc')
+endif
+
 # We may need to add some defines for static builds
 if get_option('default_library') == 'static'
   defines += [
