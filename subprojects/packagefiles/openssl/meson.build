@@ -3,11 +3,9 @@ project(
   'c',
   version: '3.5.10',
   license: 'Apache-2.0',
-  meson_version: '>= 0.56',
+  meson_version: '>=1.11.0',
   default_options: ['warning_level=1'],
 )
-
-soversion = meson.project_version().split('.')[0]
 
 compiler = meson.get_compiler('c')
 
@@ -129,18 +127,31 @@ endif
 # Make sure to generate configs in case they are not already
 fs = import('fs')
 if not fs.exists('generated-config/archs' / arch_subdir)
-  message('Generating OpenSSL configs...')
+  perl_program = find_program('perl', native: true)
+  if run_command(perl_program, '-MJSON::PP', '-e', '1', check: false).returncode() != 0
+    error('The OpenSSL generator requires the Perl module JSON::PP (included with Perl 5.14 and newer).')
+  endif
+  if is_windows
+    make_program = find_program('nmake', native: true)
+  else
+    make_program = find_program('make', native: true)
+  endif
+  message('Generating OpenSSL configuration ...')
   run_command(
     'generator.py',
-    meson.current_source_dir(),
+    '--outdir', meson.current_source_dir(),
     '--arch', arch_subdir,
     '--asm', asm,
+    '--make', make_program.full_path(),
+    '--perl', perl_program.full_path(),
     check: true,
     console: true,
   )
 endif
 
 subdir('generated-config/archs' / arch_subdir / asm)
+
+soversion = meson.project_version().split('.')[0] + openssl_soversion_suffix
 
 # Build options specific to OS, engines are disabled on purpose for the same reasons as `OPENSSL_NO_HW` above
 if is_windows

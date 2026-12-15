@@ -4,6 +4,7 @@ import os
 import subprocess
 import json
 import shutil
+import sys
 import textwrap
 import argparse
 import tempfile
@@ -43,19 +44,16 @@ NO_ASM_ARCHS = [
 COPTS = ['no-comp', 'no-module']
 
 
-def gen_arch(outdir, arch, asm):
-    # Windows archs can only be generated on Windows with nmake instead of GNU make.
+def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
+    # Windows arch is special in some ways
     is_win = arch.startswith('VC-WIN')
-    make = 'nmake' if is_win else 'make'
-    if not shutil.which(make):
-        print(f'{make} not found, cannot generate for arch {arch}')
-        return
-
+    
     # Configure OpenSSL for this arch
-    cmd = ['perl', 'Configure'] + COPTS + [arch]
+    cmd = [perl_program_path, 'Configure'] + COPTS + [arch]
     env = os.environ.copy()
-    env['CONFIGURE_CHECKER_WARN'] = '1'
     env['CC'] = 'gcc'
+    # Configure writes the currently running perl (the one we want) into the Makefiles, but only if no PERL is set
+    env.pop('PERL', None)
     if asm == 'no-asm':
         cmd.append(asm)
     elif asm == 'asm_avx2':
@@ -65,28 +63,32 @@ def gen_arch(outdir, arch, asm):
     # Convert configdata.pm to json, then load it in python
     def configdata(varname):
         code = f'print encode_json(\\%{varname});'
-        stdout = subprocess.check_output(['perl', '-MJSON', '-I.', '-Mconfigdata', '-e', code])
+        stdout = subprocess.check_output([perl_program_path, '-MJSON::PP', '-I.', '-Mconfigdata', '-e', code])
         return json.loads(stdout)
     unified_info = configdata('unified_info')
-    with open('unified_info.json', 'w') as file:
-        json.dump(unified_info, file, indent=4)
     target = configdata('target')
 
     rel_base_dir = Path('generated-config', 'archs', arch, asm)
-    base_dir = Path(outdir, rel_base_dir)
+    configuration_output_directory = output_directory / rel_base_dir
 
-    # Generate a target and copy it into outdir
+    # Generate a target and copy it into output_directory
     env = os.environ.copy()
     env['CC'] = 'gcc'
     env['ASM'] = 'nasm'
     
     def _copy(filename):
-        destination = Path(base_dir, filename)
+        destination = Path(configuration_output_directory, filename)
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(filename, destination)
     
+    # the set of generated files to avoid generating the same file for multiple targets
+    generated_files = set()
+    
     def _generate(filename):
-        subprocess.check_call([make, filename], env=env)
+        if filename in generated_files:
+            return
+        subprocess.check_call([make_program_path, filename], env=env)
+        generated_files.add(filename)
         _copy(filename)
 
     # Generate common dependencies
@@ -170,46 +172,69 @@ def gen_arch(outdir, arch, asm):
         if lib.endswith('.lib'):
             lib = lib[:-4]
         libraries.append(lib)
+    
+    soversion_suffix = ''
+    if is_win:
+        soversion_suffix = (target.get('multilib') or '') + (target.get('shlib_variant') or '')
 
-    def write_list(f, name, items, paths=False):
-        if paths and is_win:
-            items = [Path(i).as_posix() for i in items]
+    def write_list(f, name, items):
         f.write(f'{name} = [\n')
         for i in items:
             f.write(f'  {i!r},\n')
         f.write(']\n')
-
-    base_dir.mkdir(parents=True, exist_ok=True)
-    with Path(base_dir, 'meson.build').open('w', encoding='utf-8') as f:
+    
+    def write_paths(f, name, items):
+        if is_win:
+            items = [Path(i).as_posix() for i in items]
+        write_list(f, name, items)
+    
+    # take the target name of the openssl cli from the OpenSSL build info, no matter what filesystem separator are used
+    openssl_cli_target = next((name for name in unified_info['programs'] if name.replace('\\', '/') == 'apps/openssl'), None)
+    if openssl_cli_target is None:
+        raise SystemExit('OpenSSL CLI target not found in configuration.')
+    
+    configuration_output_directory.mkdir(parents=True, exist_ok=True)
+    with Path(configuration_output_directory, 'meson.build').open('w', encoding='utf-8') as f:
         write_list(f, f'openssl_libraries', libraries)
-        for name in ['libcrypto', 'libssl', os.path.join('apps', 'openssl')]:
-            t = Target(name)
+        f.write(f'openssl_soversion_suffix = {soversion_suffix!r}\n')
+        for openssl_target, meson_target in [
+            ('libcrypto', 'libcrypto'),
+            ('libssl', 'libssl'),
+            (openssl_cli_target, 'openssl')
+        ]:
+            t = Target(openssl_target)
             includes = []
             for i in t.includes:
                 includes.append(i)
-                if Path(base_dir, i).exists():
+                if Path(configuration_output_directory, i).exists():
                     includes.append(Path(rel_base_dir, i).as_posix())
             includes.append(Path(rel_base_dir, 'crypto').as_posix())
             includes.append(Path(rel_base_dir, 'apps').as_posix())
             cargs = [f'-D{i}' for i in t.defines]
-            basename = os.path.basename(name)
-            write_list(f, f'{basename}_sources', t.sources, paths=True)
-            write_list(f, f'{basename}_includes', includes, paths=True)
-            write_list(f, f'{basename}_c_args', cargs)
-            write_list(f, f'{basename}_winres', t.winres, paths=True)
-            link_args = f'-Wl,--version-script,{outdir / t.ld_script}' if t.ld_script else ''
-            f.write(f'{basename}_link_args = {link_args!r}\n')
-            f.write(f'{basename}_vs_module_defs = {t.windef!r}\n')
-
+            write_paths(f, f'{meson_target}_sources', t.sources)
+            write_paths(f, f'{meson_target}_includes', includes)
+            write_list(f, f'{meson_target}_c_args', cargs)
+            write_paths(f, f'{meson_target}_winres', t.winres)
+            link_args = [f'-Wl,--version-script,{output_directory / t.ld_script}'] if t.ld_script else []
+            write_list(f, f'{meson_target}_link_args', link_args)
+            f.write(f'{meson_target}_vs_module_defs = {t.windef!r}\n')
+    
     # Cleanup
-    subprocess.check_call([make, 'clean'])
-    subprocess.check_call([make, 'distclean'])
+    subprocess.check_call([make_program_path, 'distclean'])
+
+def executable(path: str) -> str:
+    executable_path = shutil.which(path)
+    if executable_path is None:
+        raise argparse.ArgumentTypeError(f"'{path}' does not exist or is not executable")
+    return executable_path
 
 def run():
     parser = argparse.ArgumentParser(description='OpenSSL arch generator.')
-    parser.add_argument('outdir', nargs='?', default='.', type=Path)
+    parser.add_argument('--outdir', default=Path.cwd(), type=Path)
     parser.add_argument('--arch', choices=ASM_ARCHS + NO_ASM_ARCHS)
     parser.add_argument('--asm', choices=ASMS)
+    parser.add_argument('--make', default='nmake' if os.name == 'nt' else 'make', type=executable)
+    parser.add_argument('--perl', default='perl', type=executable)
     args = parser.parse_args()
 
     # By default gen all asm for all archs, unless specific asm/arch is specified.
@@ -226,9 +251,12 @@ def run():
         for asm in gen_asms:
             if arch in NO_ASM_ARCHS and asm != 'no-asm':
                 continue
-            gen_arch(args.outdir.resolve(), arch, asm)
+            gen_arch(args.outdir.resolve(), arch, asm, args.make, args.perl)
 
     return 0
 
 if __name__ == '__main__':
-    exit(run())
+    try:
+        raise SystemExit(run())
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(error.returncode)
