@@ -1338,12 +1338,6 @@
     ]
   },
   "openssl": {
-    "_comment": "- The NodeJS generator requires Linux",
-    "build_on": {
-      "darwin": false,
-      "msys2": false,
-      "windows": false
-    },
     "alpine_packages": [
       "bash",
       "make",
@@ -1351,6 +1345,15 @@
       "patch",
       "perl",
       "perl-text-template"
+    ],
+    "brew_packages": [
+      "cpanminus"
+    ],
+    "choco_packages": [
+      "nasm"
+    ],
+    "cpanm_packages": [
+      "JSON"
     ],
     "debian_packages": [
       "libtext-template-perl",
