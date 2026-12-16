@@ -215,7 +215,11 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
             write_paths(f, f'{meson_target}_includes', includes)
             write_list(f, f'{meson_target}_c_args', cargs)
             write_paths(f, f'{meson_target}_winres', t.winres)
-            link_args = [f'-Wl,--version-script,{output_directory / t.ld_script}'] if t.ld_script else []
+            link_args = []
+            if t.ld_script:
+                link_args.append(f'-Wl,--version-script,{output_directory / t.ld_script}')
+            if '-Wl,-Bsymbolic' in target.get('shared_ldflag').split():
+                link_args.append('-Wl,-Bsymbolic')
             write_list(f, f'{meson_target}_link_args', link_args)
             f.write(f'{meson_target}_vs_module_defs = {t.windef!r}\n')
     
