@@ -24,7 +24,7 @@ ASM_ARCHS = [
     'darwin64-arm64-cc',
     'linux-aarch64',
     'linux-armv4',
-    'linux-elf',
+    'linux-x86-latomic',
     'linux-x86_64',
     'linux-ppc',
     'linux-ppc64',

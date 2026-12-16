@@ -70,13 +70,7 @@ elif is_linux
   elif is_ppc64
     arch_subdir = 'linux-ppc64le'
   elif is_x86
-    arch_subdir = 'linux-elf'
-    dependencies += [
-      compiler.find_library(
-        'atomic',
-        static: get_option('default_library') == 'static',
-      ),
-    ]
+    arch_subdir = 'linux-x86-latomic'
   elif is_x86_64
     arch_subdir = 'linux-x86_64'
   else
