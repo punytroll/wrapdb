@@ -49,44 +49,48 @@ if is_bsd
     asm = 'no-asm'
   endif
 elif is_darwin
-  if is_aarch64
+  if is_x86
+    arch_subdir = 'darwin-i386-cc'
+  elif is_aarch64
     arch_subdir = 'darwin64-arm64-cc'
   elif is_x86_64
     arch_subdir = 'darwin64-x86_64-cc'
-  elif is_x86
-    arch_subdir = 'darwin-i386-cc'
   else
     asm = 'no-asm'
   endif
 elif is_linux
-  if is_mips64
-    arch_subdir = 'linux64-mips64'
-  elif is_s390x
-    arch_subdir = 'linux64-s390x'
-  elif is_aarch64
+  if is_aarch64
     arch_subdir = 'linux-aarch64'
   elif is_arm
     arch_subdir = 'linux-armv4'
   elif is_ppc64
     arch_subdir = 'linux-ppc64le'
-  elif is_x86
-    arch_subdir = 'linux-x86-latomic'
   elif is_x86_64
     arch_subdir = 'linux-x86_64'
+  elif is_x86
+    arch_subdir = 'linux-x86-latomic'
+  elif is_loongarch64
+    arch_subdir = 'linux64-loongarch64'
+  elif is_mips64
+    arch_subdir = 'linux64-mips64'
+  elif is_riskv64
+    arch_subdir = 'linux64-riscv64'
+  elif is_s390x
+    arch_subdir = 'linux64-s390x'
   else
     asm = 'no-asm'
   endif
 elif is_sunos
-  if is_x86_64
-    arch_subdir = 'solaris64-x86_64-gcc'
-  elif is_x86
+  if is_x86
     arch_subdir = 'solaris-x86-gcc'
+  elif is_x86_64
+    arch_subdir = 'solaris64-x86_64-gcc'
   else
     asm = 'no-asm'
   endif
 elif is_windows
   if is_x86 or is_x86_64
-    arch_subdir = is_x86_64 ? 'VC-WIN64A' : 'VC-WIN32'
+    arch_subdir = is_x86 ? 'VC-WIN32' : 'VC-WIN64A'
     if not add_languages(
       'nasm',
       native: false,
@@ -94,6 +98,9 @@ elif is_windows
     )
       asm = 'no-asm'
     endif
+  elif is_aarch64
+    arch_subdir = 'VC-WIN64-ARM'
+    asm = 'no-asm'
   else
     asm = 'no-asm'
   endif

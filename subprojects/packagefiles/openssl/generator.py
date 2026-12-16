@@ -19,22 +19,22 @@ ASM_ARCHS = [
     #'aix64-gcc',
     'BSD-x86',
     'BSD-x86_64',
-    'darwin64-x86_64-cc',
     'darwin-i386-cc',
     'darwin64-arm64-cc',
+    'darwin64-x86_64-cc',
     'linux-aarch64',
     'linux-armv4',
+    'linux-ppc64le',
     'linux-x86-latomic',
     'linux-x86_64',
-    'linux-ppc',
-    'linux-ppc64',
-    'linux-ppc64le',
     'linux64-s390x',
+    'linux64-loongarch64',
     'linux64-mips64',
+    'linux64-riscv64',
     'solaris-x86-gcc',
     'solaris64-x86_64-gcc',
-    'VC-WIN64A',
     'VC-WIN32',
+    'VC-WIN64A',
 ]
 
 NO_ASM_ARCHS = [
@@ -244,7 +244,7 @@ def run():
         gen_archs = [args.arch]
     if args.asm is not None:
         if args.arch in NO_ASM_ARCHS and args.asm != 'no-asm':
-            raise Exception(f'ASM {args.asm} not supported for arch {arg.arch}.')
+            raise Exception(f'ASM {args.asm} not supported for arch {args.arch}.')
         gen_asms = [args.asm]
 
     for arch in gen_archs:
