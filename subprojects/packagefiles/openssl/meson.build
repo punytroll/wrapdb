@@ -93,7 +93,11 @@ elif is_sunos
 elif is_windows
   if is_x86 or is_x86_64
     arch_subdir = is_x86_64 ? 'VC-WIN64A' : 'VC-WIN32'
-    if not add_languages('nasm', native: false, required: asm_opt)
+    if not add_languages(
+      'nasm',
+      native: false,
+      required: asm_opt,
+    )
       asm = 'no-asm'
     endif
   else
@@ -106,7 +110,9 @@ endif
 if asm_opt.disabled()
   asm = 'no-asm'
 elif asm_opt.enabled() and asm == 'no-asm'
-  error('Unsupported arch+OS combo: ' + host_machine.cpu_family() + ' + ' + host_machine.system())
+  error(
+    'Unsupported arch+OS combo: ' + host_machine.cpu_family() + ' + ' + host_machine.system(),
+  )
 endif
 
 # The x86_64 `asm` configs contain AVX-IFMA instructions, which require
@@ -127,23 +133,45 @@ endif
 # Make sure to generate configs in case they are not already
 fs = import('fs')
 if not fs.exists('generated-config/archs' / arch_subdir)
-  perl_program = find_program('perl', native: true)
-  if run_command(perl_program, '-MJSON::PP', '-e', '1', check: false).returncode() != 0
-    error('The OpenSSL generator requires the Perl module JSON::PP (included with Perl 5.14 and newer).')
+  perl_program = find_program(
+    'perl',
+    native: true,
+  )
+  if run_command(
+    perl_program,
+    '-MJSON::PP',
+    '-e',
+    '1',
+    check: false,
+  ).returncode() != 0
+    error(
+      'The OpenSSL generator requires the Perl module JSON::PP (included with Perl 5.14 and newer).',
+    )
   endif
   if is_windows
-    make_program = find_program('nmake', native: true)
+    make_program = find_program(
+      'nmake',
+      native: true,
+    )
   else
-    make_program = find_program('make', native: true)
+    make_program = find_program(
+      'make',
+      native: true,
+    )
   endif
   message('Generating OpenSSL configuration ...')
   run_command(
     'generator.py',
-    '--outdir', meson.current_source_dir(),
-    '--arch', arch_subdir,
-    '--asm', asm,
-    '--make', make_program.full_path(),
-    '--perl', perl_program.full_path(),
+    '--outdir',
+    meson.current_source_dir(),
+    '--arch',
+    arch_subdir,
+    '--asm',
+    asm,
+    '--make',
+    make_program.full_path(),
+    '--perl',
+    perl_program.full_path(),
     check: true,
     console: true,
   )
@@ -224,8 +252,12 @@ if is_windows
   libcrypto_sources += windows.compile_resources(libcrypto_winres)
   libssl_sources += windows.compile_resources(libssl_winres)
   openssl_sources += windows.compile_resources(openssl_winres)
-  libcrypto_kwargs += {'vs_module_defs': libcrypto_vs_module_defs}
-  libssl_kwargs += {'vs_module_defs': libssl_vs_module_defs}
+  libcrypto_kwargs += {
+    'vs_module_defs': libcrypto_vs_module_defs,
+  }
+  libssl_kwargs += {
+    'vs_module_defs': libssl_vs_module_defs,
+  }
 endif
 
 libcrypto_lib = library(
