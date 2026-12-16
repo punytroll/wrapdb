@@ -152,6 +152,7 @@ if not fs.exists('generated-config/archs' / arch_subdir)
   if is_windows
     make_program = find_program(
       'nmake',
+      'jom',
       native: true,
     )
   else

@@ -1360,6 +1360,8 @@
       "nasm"
     ],
     "msys_packages": [
+      "jom",
+      "nasm",
       "perl"
     ],
     "build_options": [
