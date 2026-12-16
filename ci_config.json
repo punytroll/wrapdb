@@ -1359,6 +1359,9 @@
       "libtext-template-perl",
       "nasm"
     ],
+    "msys_packages": [
+      "perl"
+    ],
     "build_options": [
       "openssl:build_cli=true"
     ]
