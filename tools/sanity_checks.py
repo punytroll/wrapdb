@@ -620,7 +620,6 @@ class TestReleases(unittest.TestCase):
         msys_packages = ci.get('msys_packages', [])
         alpine_packages = ci.get('alpine_packages', [])
         python_packages = ci.get('python_packages', [])
-        cpanm_packages = ci.get('cpanm_packages', [])
         meson_env = os.environ.copy()
         def do_install(kind, cmd, packages):
             if is_ci():
@@ -652,8 +651,6 @@ class TestReleases(unittest.TestCase):
             do_install('Alpine', ['sudo', 'apk', 'add'], alpine_packages)
         if python_packages:
             do_install('Python', [sys.executable, '-m', 'pip', 'install'], python_packages)
-        if cpanm_packages and is_macos():
-            do_install('CPANM', ['cpanm', 'install'], cpanm_packages)
         return meson_env
 
     def is_permitted_file(self, subproject: str, filename: str) -> bool:

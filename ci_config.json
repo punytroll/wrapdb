@@ -1339,21 +1339,13 @@
   },
   "openssl": {
     "alpine_packages": [
-      "bash",
       "make",
       "nasm",
-      "patch",
       "perl",
       "perl-text-template"
     ],
-    "brew_packages": [
-      "cpanminus"
-    ],
     "choco_packages": [
       "nasm"
-    ],
-    "cpanm_packages": [
-      "JSON"
     ],
     "debian_packages": [
       "libtext-template-perl",
