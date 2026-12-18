@@ -68,7 +68,7 @@ class CreateRelease:
             workdir = Path('subprojects', directory)
             generator = Path(workdir / 'generator.py').absolute()
             subprocess.check_call(['meson', 'subprojects', 'download', self.name])
-            subprocess.check_call([generator, srcdir], cwd=workdir)
+            subprocess.check_call([sys.executable, generator, '--outdir', srcdir], cwd=workdir)
             shutil.copytree(workdir / 'generated-config', destdir)
 
         shutil.copytree(srcdir, destdir)
