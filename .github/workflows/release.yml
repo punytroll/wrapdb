@@ -32,7 +32,7 @@ jobs:
           if-no-files-found: ignore
   
   create_release:
-    needs: create_windows_artifacts
+    needs: generate_windows_artifacts
     runs-on: ubuntu-latest
     permissions:
       contents: write

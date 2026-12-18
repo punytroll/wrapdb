@@ -250,6 +250,30 @@ endforeach
 libcrypto_kwargs = {}
 libssl_kwargs = {}
 if is_windows
+  # handle assembler files that need preprocessing by the compiler
+  asm_for_preprocessing_sources = []
+  other_sources = []
+  foreach source : libcrypto_sources
+    if source.endswith('.S')
+      asm_for_preprocessing_sources += source
+    else
+      other_sources += source
+    endif
+  endforeach
+  if asm_for_preprocessing_sources.length() > 0
+    preprocessing_c_args = ['-D__ASSEMBLER__']
+    if compiler.get_argument_syntax() == 'msvc'
+      preprocessing_c_args += '/TC'
+    endif
+    libcrypto_sources = other_sources + compiler.preprocess(
+      asm_for_preprocessing_sources,
+      output: '@BASENAME@.asm',
+      compile_args: c_args + libcrypto_c_args + preprocessing_c_args,
+      include_directories: libcrypto_includes,
+    )
+  endif
+
+  # handle Windows symbol and versioning files
   windows = import('windows')
   libcrypto_sources += windows.compile_resources(libcrypto_winres)
   libssl_sources += windows.compile_resources(libssl_winres)

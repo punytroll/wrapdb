@@ -130,7 +130,10 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
             if target in unified_info['generate']:
                 # On Windows configdata.pm seems to be using unix filenames
                 # which don't match nmake target name.
-                if is_win and target.lower().endswith('.s'):
+                # Only rewrite real lower case 's' assembler files to asm.
+                # Upper case 'S' assembler files need preprocessing by the C compiler,
+                # and are passed to meson as is. Meson does the preprocessing.
+                if is_win and target.endswith('.s'):
                     target = target[:-2] + '.asm'
                 if is_win and target.lower().endswith('.ld'):
                     target = target[:-3] + '.def'
