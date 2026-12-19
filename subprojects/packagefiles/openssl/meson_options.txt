@@ -4,6 +4,7 @@ option(
     value: 'auto',
     description: 'Enable platform-specific assembly optimizations',
 )
+
 option(
     'build_cli',
     type: 'boolean',

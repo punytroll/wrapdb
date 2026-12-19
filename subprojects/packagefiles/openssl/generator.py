@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+
+import os
+import subprocess
+import json
+import shutil
+import sys
+import textwrap
+import argparse
+import tempfile
+
+from pathlib import Path
+
+WITHOUT_ASSEMBLY = ('no-asm',)
+WITH_ASSEMBLY = ('asm', 'no-asm')
+WITH_AVX2_FALLBACK = ('asm', 'asm_avx2', 'no-asm')
+
+ARCHITECTURES = {
+    'BSD-x86': WITH_ASSEMBLY,
+    'BSD-x86_64': WITH_AVX2_FALLBACK,
+    'darwin-i386-cc': WITH_ASSEMBLY,
+    'darwin64-arm64-cc': WITH_ASSEMBLY,
+    'darwin64-x86_64-cc': WITH_AVX2_FALLBACK,
+    'linux-aarch64': WITH_ASSEMBLY,
+    'linux-armv4': WITH_ASSEMBLY,
+    'linux-ppc64le': WITH_ASSEMBLY,
+    'linux-x86-latomic': WITH_ASSEMBLY,
+    'linux-x86_64': WITH_AVX2_FALLBACK,
+    'linux64-s390x': WITH_ASSEMBLY,
+    'linux64-loongarch64': WITH_ASSEMBLY,
+    'linux64-mips64': WITH_ASSEMBLY,
+    'linux64-riscv64': WITH_ASSEMBLY,
+    'solaris-x86-gcc': WITH_ASSEMBLY,
+    'solaris64-x86_64-gcc': WITH_AVX2_FALLBACK,
+    'VC-WIN32': WITH_ASSEMBLY,
+    'VC-WIN64-ARM': WITHOUT_ASSEMBLY,
+    'VC-WIN64A': WITH_ASSEMBLY,
+}
+
+COPTS = ['no-comp', 'no-module']
+
+def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
+    # Windows arch is special in some ways
+    is_win = arch.startswith('VC-WIN')
+    
+    # Configure OpenSSL for this arch
+    cmd = [perl_program_path, 'Configure'] + COPTS + [arch]
+    env = os.environ.copy()
+    env['CC'] = 'gcc'
+    # Configure writes the currently running perl (the one we want) into the Makefiles, but only if no PERL is set
+    env.pop('PERL', None)
+    if asm == 'no-asm':
+        cmd.append(asm)
+    elif asm == 'asm_avx2':
+        env['CC'] = 'fake_gcc.py'
+    subprocess.check_call(cmd, env=env)
+
+    # Convert configdata.pm to json, then load it in python
+    def configdata(varname):
+        code = f'print encode_json(\\%{varname});'
+        stdout = subprocess.check_output([perl_program_path, '-MJSON::PP', '-I.', '-Mconfigdata', '-e', code])
+        return json.loads(stdout)
+    unified_info = configdata('unified_info')
+    target = configdata('target')
+
+    rel_base_dir = Path('generated-config', 'archs', arch, asm)
+    configuration_output_directory = output_directory / rel_base_dir
+
+    # Generate a target and copy it into output_directory
+    env = os.environ.copy()
+    env['CC'] = 'gcc'
+    env['ASM'] = 'nasm'
+    
+    def _copy(filename):
+        destination = Path(configuration_output_directory, filename)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(filename, destination)
+    
+    # the set of generated files to avoid generating the same file for multiple targets
+    generated_files = set()
+    
+    def _generate(filename):
+        if filename in generated_files:
+            return
+        subprocess.check_call([make_program_path, filename], env=env)
+        generated_files.add(filename)
+        _copy(filename)
+
+    # Generate common dependencies
+    for filename in unified_info['depends']['']:
+        if filename in unified_info['generate']:
+            _generate(filename)
+    
+    # Copy files generated during configuration
+    for filename, attributes in unified_info['attributes']['generate'].items():
+        if 'skip' in attributes:
+            _copy(filename)
+
+    class Target:
+        def __init__(self, name):
+            self.name = name
+            self.includes = []
+            self.defines = unified_info['defines'].get(name, []) + target['defines']
+            self.sources = set()
+            self.winres = set()
+            self.windef = ''
+            self.ld_script = ''
+            self._add_sources(name, set())
+
+        # Recursively collect all source files. It does not build intermediary
+        # static libraries.
+        def _add_sources(self, target, visited):
+            if target in visited:
+                return
+            visited.add(target)
+
+            # Those are shared libraries, only add its sources if it's outself.
+            if '.' not in target and target != self.name:
+                return
+            
+            for directory in unified_info['includes'].get(target, []):
+                if directory not in self.includes:
+                    self.includes.append(directory)
+
+            if target in unified_info['generate']:
+                # On Windows configdata.pm seems to be using unix filenames
+                # which don't match nmake target name.
+                # Only rewrite real lower case 's' assembler files to asm.
+                # Upper case 'S' assembler files need preprocessing by the C compiler,
+                # and are passed to meson as is. Meson does the preprocessing.
+                if is_win and target.endswith('.s'):
+                    target = target[:-2] + '.asm'
+                if is_win and target.lower().endswith('.ld'):
+                    target = target[:-3] + '.def'
+                _generate(target)
+                self._add_target(Path(rel_base_dir, target).as_posix())
+                return
+
+            for d in unified_info['depends'].get(target, []):
+                self._add_sources(d, visited)
+
+            sources = unified_info['sources'].get(target, [])
+            sources += unified_info['shared_sources'].get(target, [])
+            if sources:
+                for src in sources:
+                    self._add_sources(src, visited)
+            else:
+                self._add_target(target)
+
+        def _add_target(self, target):
+            if any(target.endswith(i) for i in ('.c', '.s', '.S', '.asm')):
+                self.sources.add(target)
+            elif target.endswith('.rc') or target.endswith('.res'):
+                self.winres.add(target)
+            elif target.endswith('.ld'):
+                self.ld_script = target
+            elif target.endswith('.def'):
+                self.windef = target
+            elif target.endswith('.h'):
+                pass
+            else:
+                raise Exception('Unexpected target type: ' + target)
+
+    libraries = []
+    for lib in target.get('ex_libs', '').split():
+        if not lib or lib == '-pthread':
+            continue
+        if lib.startswith('-l'):
+            lib = lib[2:]
+        if lib.endswith('.lib'):
+            lib = lib[:-4]
+        libraries.append(lib)
+    
+    soversion_suffix = ''
+    if is_win:
+        soversion_suffix = (target.get('multilib') or '') + (target.get('shlib_variant') or '')
+
+    def write_list(f, name, items):
+        f.write(f'{name} = [\n')
+        for i in items:
+            f.write(f'  {i!r},\n')
+        f.write(']\n')
+    
+    def write_paths(f, name, items):
+        if is_win:
+            items = [Path(i).as_posix() for i in items]
+        write_list(f, name, items)
+    
+    # take the target name of the openssl cli from the OpenSSL build info, no matter what filesystem separator are used
+    openssl_cli_target = next((name for name in unified_info['programs'] if name.replace('\\', '/') == 'apps/openssl'), None)
+    if openssl_cli_target is None:
+        raise SystemExit('OpenSSL CLI target not found in configuration.')
+    
+    configuration_output_directory.mkdir(parents=True, exist_ok=True)
+    with Path(configuration_output_directory, 'meson.build').open('w', encoding='utf-8') as f:
+        write_list(f, f'openssl_libraries', libraries)
+        f.write(f'openssl_soversion_suffix = {soversion_suffix!r}\n')
+        for openssl_target, meson_target in [
+            ('libcrypto', 'libcrypto'),
+            ('libssl', 'libssl'),
+            (openssl_cli_target, 'openssl')
+        ]:
+            t = Target(openssl_target)
+            includes = []
+            for i in t.includes:
+                includes.append(i)
+                if Path(configuration_output_directory, i).exists():
+                    includes.append(Path(rel_base_dir, i).as_posix())
+            includes.append(Path(rel_base_dir, 'crypto').as_posix())
+            includes.append(Path(rel_base_dir, 'apps').as_posix())
+            cargs = [f'-D{i}' for i in t.defines]
+            write_paths(f, f'{meson_target}_sources', t.sources)
+            write_paths(f, f'{meson_target}_includes', includes)
+            write_list(f, f'{meson_target}_c_args', cargs)
+            write_paths(f, f'{meson_target}_winres', t.winres)
+            link_args = []
+            if '-Wl,-Bsymbolic' in target.get('shared_ldflag').split():
+                link_args.append('-Wl,-Bsymbolic')
+            write_list(f, f'{meson_target}_link_args', link_args)
+            f.write(f'{meson_target}_ld_script = {t.ld_script!r}\n')
+            f.write(f'{meson_target}_vs_module_defs = {t.windef!r}\n')
+    
+    # Cleanup
+    subprocess.check_call([make_program_path, 'distclean'])
+
+def executable(path: str) -> str:
+    executable_path = shutil.which(path)
+    if executable_path is None:
+        raise argparse.ArgumentTypeError(f"'{path}' does not exist or is not executable.")
+    return executable_path
+
+def run():
+    runs_on_win = os.name == 'nt'
+    parser = argparse.ArgumentParser(description='OpenSSL arch generator.')
+    parser.add_argument('--outdir', default=Path.cwd(), type=Path)
+    parser.add_argument('--arch', choices=ARCHITECTURES)
+    parser.add_argument('--asm', choices=('asm', 'asm_avx2', 'no-asm'))
+    parser.add_argument('--make', default='nmake' if runs_on_win else 'make', type=executable)
+    parser.add_argument('--perl', default='perl', type=executable)
+    args = parser.parse_args()
+
+    # Generate for all architectures with all assembler profiles, unless specific arch/asm is specified.
+    # Windows is special, because it must only be generated, if we are actually running on Windows.
+    if args.arch is not None:
+        gen_archs = [args.arch]
+    else:
+        gen_archs = [
+            arch for arch in ARCHITECTURES
+            if arch.startswith('VC-WIN') == runs_on_win
+        ]
+
+    if args.arch is not None and args.asm is not None:
+        if args.asm not in ARCHITECTURES[args.arch]:
+            parser.error(f'ASM {args.asm} not supported for arch {args.arch}.')
+
+    for arch in gen_archs:
+        for asm in ARCHITECTURES[arch]:
+            if args.asm is not None and asm != args.asm:
+                continue
+            gen_arch(args.outdir.resolve(), arch, asm, args.make, args.perl)
+
+    return 0
+
+if __name__ == '__main__':
+    try:
+        raise SystemExit(run())
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(error.returncode)

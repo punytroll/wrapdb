@@ -35,7 +35,7 @@ from pathlib import Path
 from utils import CIConfig, ProjectCIConfig, Releases, Version, ci_group, is_ci, is_alpinelike, is_debianlike, is_macos, is_windows, is_msys, read_wrap, FormattingError, format_meson, format_wrap
 
 MINIMUM_MESON_VERSION = '0.56.0'  # also in README.md
-PERMITTED_FILES = {'generator.sh', 'meson.build', 'meson_options.txt', 'meson.options', 'LICENSE.build'}
+PERMITTED_FILES = {'generator.py', 'meson.build', 'meson_options.txt', 'meson.options', 'LICENSE.build'}
 PER_PROJECT_PERMITTED_FILES: dict[str, set[str]] = {
     'aws-c-cal': {
         'tests.txt',
@@ -141,15 +141,6 @@ PER_PROJECT_PERMITTED_FILES: dict[str, set[str]] = {
         'write_to_file.py',
         'test_runner.c',
         'run_fortran.c',
-    },
-    'openssl': {
-        'bn_conf.h',
-        'dso_conf.h',
-        'buildinf.h',
-        'generate_def.py',
-        'generate_gypi.pl.patch',
-        'meson.build.tmpl',
-        'README.md',
     },
     'pcre': {
         'pcre.def',
