@@ -232,27 +232,35 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
 def executable(path: str) -> str:
     executable_path = shutil.which(path)
     if executable_path is None:
-        raise argparse.ArgumentTypeError(f"'{path}' does not exist or is not executable")
+        raise argparse.ArgumentTypeError(f"'{path}' does not exist or is not executable.")
     return executable_path
 
 def run():
+    runs_on_win = os.name == 'nt'
     parser = argparse.ArgumentParser(description='OpenSSL arch generator.')
     parser.add_argument('--outdir', default=Path.cwd(), type=Path)
     parser.add_argument('--arch', choices=ASM_ARCHS + NO_ASM_ARCHS)
     parser.add_argument('--asm', choices=ASMS)
-    parser.add_argument('--make', default='nmake' if os.name == 'nt' else 'make', type=executable)
+    parser.add_argument('--make', default='nmake' if runs_on_win else 'make', type=executable)
     parser.add_argument('--perl', default='perl', type=executable)
     args = parser.parse_args()
 
-    # By default gen all asm for all archs, unless specific asm/arch is specified.
-    gen_archs = ASM_ARCHS
-    gen_asms = ASMS
+    # Generate for all architectures with all assembler profiles, unless specific arch/asm is specified.
+    # Windows is special, because it must only be generated, if we are actually running on Windows.
     if args.arch is not None:
         gen_archs = [args.arch]
+    else:
+        gen_archs = [
+            arch for arch in ASM_ARCHS + NO_ASM_ARCHS
+            if arch.startswith('VC-WIN') == runs_on_win
+        ]
+
     if args.asm is not None:
         if args.arch in NO_ASM_ARCHS and args.asm != 'no-asm':
-            raise Exception(f'ASM {args.asm} not supported for arch {args.arch}.')
+            raise SystemExit(f'ASM {args.asm} not supported for arch {args.arch}.')
         gen_asms = [args.asm]
+    else:
+        gen_asms = ASMS
 
     for arch in gen_archs:
         for asm in gen_asms:
