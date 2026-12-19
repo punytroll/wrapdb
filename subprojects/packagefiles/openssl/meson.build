@@ -299,18 +299,26 @@ if is_windows
 else
   # add version scripts if set and supported
   if libcrypto_ld_script != ''
-    libcrypto_link_args += compiler.get_supported_link_arguments('-Wl,--version-script,@0@'.format(meson.current_source_dir() / libcrypto_ld_script))
+    libcrypto_link_args += compiler.get_supported_link_arguments(
+      '-Wl,--version-script,@0@'.format(
+        meson.current_source_dir() / libcrypto_ld_script,
+      ),
+    )
     libcrypto_link_depends += libcrypto_ld_script
   endif
   if libssl_ld_script != ''
-    libssl_link_args += compiler.get_supported_link_arguments('-Wl,--version-script,@0@'.format(meson.current_source_dir() / libssl_ld_script))
+    libssl_link_args += compiler.get_supported_link_arguments(
+      '-Wl,--version-script,@0@'.format(
+        meson.current_source_dir() / libssl_ld_script,
+      ),
+    )
     libssl_link_depends += libssl_ld_script
   endif
 endif
 
 public_include_directories = [
   'include',
-  'generated-config' / 'archs' / arch / asm,
+  'generated-config' / 'archs' / arch_subdir / asm,
 ]
 
 libcrypto_lib = library(

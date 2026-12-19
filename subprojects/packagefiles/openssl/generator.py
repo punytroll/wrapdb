@@ -11,38 +11,33 @@ import tempfile
 
 from pathlib import Path
 
-ASMS = ['asm', 'asm_avx2', 'no-asm']
+WITHOUT_ASSEMBLY = ('no-asm',)
+WITH_ASSEMBLY = ('asm', 'no-asm')
+WITH_AVX2_FALLBACK = ('asm', 'asm_avx2', 'no-asm')
 
-ASM_ARCHS = [
-    # aix is not supported by Meson
-    #'aix-gcc',
-    #'aix64-gcc',
-    'BSD-x86',
-    'BSD-x86_64',
-    'darwin-i386-cc',
-    'darwin64-arm64-cc',
-    'darwin64-x86_64-cc',
-    'linux-aarch64',
-    'linux-armv4',
-    'linux-ppc64le',
-    'linux-x86-latomic',
-    'linux-x86_64',
-    'linux64-s390x',
-    'linux64-loongarch64',
-    'linux64-mips64',
-    'linux64-riscv64',
-    'solaris-x86-gcc',
-    'solaris64-x86_64-gcc',
-    'VC-WIN32',
-    'VC-WIN64A',
-]
-
-NO_ASM_ARCHS = [
-    'VC-WIN64-ARM',
-]
+ARCHITECTURES = {
+    'BSD-x86': WITH_ASSEMBLY,
+    'BSD-x86_64': WITH_AVX2_FALLBACK,
+    'darwin-i386-cc': WITH_ASSEMBLY,
+    'darwin64-arm64-cc': WITH_ASSEMBLY,
+    'darwin64-x86_64-cc': WITH_AVX2_FALLBACK,
+    'linux-aarch64': WITH_ASSEMBLY,
+    'linux-armv4': WITH_ASSEMBLY,
+    'linux-ppc64le': WITH_ASSEMBLY,
+    'linux-x86-latomic': WITH_ASSEMBLY,
+    'linux-x86_64': WITH_AVX2_FALLBACK,
+    'linux64-s390x': WITH_ASSEMBLY,
+    'linux64-loongarch64': WITH_ASSEMBLY,
+    'linux64-mips64': WITH_ASSEMBLY,
+    'linux64-riscv64': WITH_ASSEMBLY,
+    'solaris-x86-gcc': WITH_ASSEMBLY,
+    'solaris64-x86_64-gcc': WITH_AVX2_FALLBACK,
+    'VC-WIN32': WITH_ASSEMBLY,
+    'VC-WIN64-ARM': WITHOUT_ASSEMBLY,
+    'VC-WIN64A': WITH_ASSEMBLY,
+}
 
 COPTS = ['no-comp', 'no-module']
-
 
 def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
     # Windows arch is special in some ways
@@ -222,7 +217,7 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
             if '-Wl,-Bsymbolic' in target.get('shared_ldflag').split():
                 link_args.append('-Wl,-Bsymbolic')
             write_list(f, f'{meson_target}_link_args', link_args)
-            f.write(f'{meson_target}_ls_script = {t.ld_script!r}')
+            f.write(f'{meson_target}_ld_script = {t.ld_script!r}\n')
             f.write(f'{meson_target}_vs_module_defs = {t.windef!r}\n')
     
     # Cleanup
@@ -238,8 +233,8 @@ def run():
     runs_on_win = os.name == 'nt'
     parser = argparse.ArgumentParser(description='OpenSSL arch generator.')
     parser.add_argument('--outdir', default=Path.cwd(), type=Path)
-    parser.add_argument('--arch', choices=ASM_ARCHS + NO_ASM_ARCHS)
-    parser.add_argument('--asm', choices=ASMS)
+    parser.add_argument('--arch', choices=ARCHITECTURES)
+    parser.add_argument('--asm', choices=('asm', 'asm_avx2', 'no-asm'))
     parser.add_argument('--make', default='nmake' if runs_on_win else 'make', type=executable)
     parser.add_argument('--perl', default='perl', type=executable)
     args = parser.parse_args()
@@ -250,20 +245,17 @@ def run():
         gen_archs = [args.arch]
     else:
         gen_archs = [
-            arch for arch in ASM_ARCHS + NO_ASM_ARCHS
+            arch for arch in ARCHITECTURES
             if arch.startswith('VC-WIN') == runs_on_win
         ]
 
-    if args.asm is not None:
-        if args.arch in NO_ASM_ARCHS and args.asm != 'no-asm':
-            raise SystemExit(f'ASM {args.asm} not supported for arch {args.arch}.')
-        gen_asms = [args.asm]
-    else:
-        gen_asms = ASMS
+    if args.arch is not None and args.asm is not None:
+        if args.asm not in ARCHITECTURES[args.arch]:
+            parser.error(f'ASM {args.asm} not supported for arch {args.arch}.')
 
     for arch in gen_archs:
-        for asm in gen_asms:
-            if arch in NO_ASM_ARCHS and asm != 'no-asm':
+        for asm in ARCHITECTURES[arch]:
+            if args.asm is not None and asm != args.asm:
                 continue
             gen_arch(args.outdir.resolve(), arch, asm, args.make, args.perl)
 
