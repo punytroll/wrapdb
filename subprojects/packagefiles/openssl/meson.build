@@ -120,7 +120,7 @@ endif
 # binutils >= 2.40 or LLVM >= 16 to assemble. With an older assembler use the
 # `asm_avx2` configs, which OpenSSL generates without the AVX-512 and AVX-IFMA
 # code paths.
-if asm == 'asm' and is_x86_64 and not compiler.compiles(
+if asm == 'asm' and is_x86_64 and not is_windows and not compiler.compiles(
   'void f(void) { __asm__("{vex} vpmadd52luq 0(%rsi), %ymm1, %ymm3"); }',
   name: 'assembler supports AVX-IFMA',
 )
@@ -179,7 +179,7 @@ if not fs.exists('generated-config/archs' / arch_subdir)
   )
 endif
 
-subdir('generated-config/archs' / arch_subdir / asm)
+subdir('generated-config' / 'archs' / arch_subdir / asm)
 
 soversion = meson.project_version().split('.')[0] + openssl_soversion_suffix
 
@@ -247,6 +247,9 @@ foreach define : defines
   c_args += ['-D' + define]
 endforeach
 
+libcrypto_link_depends = []
+libssl_link_depends = []
+openssl_link_depends = []
 libcrypto_kwargs = {}
 libssl_kwargs = {}
 if is_windows
@@ -276,15 +279,39 @@ if is_windows
   # handle Windows symbol and versioning files
   windows = import('windows')
   libcrypto_sources += windows.compile_resources(libcrypto_winres)
-  libssl_sources += windows.compile_resources(libssl_winres)
-  openssl_sources += windows.compile_resources(openssl_winres)
   libcrypto_kwargs += {
     'vs_module_defs': libcrypto_vs_module_defs,
   }
+  libcrypto_link_depends += [
+    libcrypto_winres,
+    libcrypto_vs_module_defs,
+  ]
+  libssl_sources += windows.compile_resources(libssl_winres)
   libssl_kwargs += {
     'vs_module_defs': libssl_vs_module_defs,
   }
+  libssl_link_depends += [
+    libssl_winres,
+    libssl_vs_module_defs,
+  ]
+  openssl_sources += windows.compile_resources(openssl_winres)
+  openssl_link_depends += openssl_winres
+else
+  # add version scripts if set and supported
+  if libcrypto_ld_script != ''
+    libcrypto_link_args += compiler.get_supported_link_arguments('-Wl,--version-script,@0@'.format(meson.current_source_dir() / libcrypto_ld_script))
+    libcrypto_link_depends += libcrypto_ld_script
+  endif
+  if libssl_ld_script != ''
+    libssl_link_args += compiler.get_supported_link_arguments('-Wl,--version-script,@0@'.format(meson.current_source_dir() / libssl_ld_script))
+    libssl_link_depends += libssl_ld_script
+  endif
 endif
+
+public_include_directories = [
+  'include',
+  'generated-config' / 'archs' / arch / asm,
+]
 
 libcrypto_lib = library(
   'crypto',
@@ -293,6 +320,7 @@ libcrypto_lib = library(
   include_directories: libcrypto_includes,
   c_args: [c_args, libcrypto_c_args],
   link_args: libcrypto_link_args,
+  link_depends: libcrypto_link_depends,
   kwargs: libcrypto_kwargs,
   soversion: soversion,
   name_prefix: 'lib',
@@ -300,7 +328,7 @@ libcrypto_lib = library(
 )
 
 libcrypto_dep = declare_dependency(
-  include_directories: 'include',
+  include_directories: public_include_directories,
   dependencies: dependencies,
   link_with: libcrypto_lib,
 )
@@ -313,6 +341,7 @@ libssl_lib = library(
   include_directories: libssl_includes,
   c_args: [c_args, libssl_c_args],
   link_args: libssl_link_args,
+  link_depends: libssl_link_depends,
   kwargs: libssl_kwargs,
   soversion: soversion,
   name_prefix: 'lib',
@@ -320,7 +349,7 @@ libssl_lib = library(
 )
 
 libssl_dep = declare_dependency(
-  include_directories: 'include',
+  include_directories: public_include_directories,
   dependencies: dependencies + [libcrypto_dep],
   link_with: libssl_lib,
 )
@@ -338,6 +367,7 @@ openssl_cli = executable(
   dependencies: dependencies + [openssl_dep],
   sources: openssl_sources,
   include_directories: openssl_includes,
+  link_depends: openssl_link_depends,
   c_args: [c_args, openssl_c_args],
   install: cli_opt,
 )
