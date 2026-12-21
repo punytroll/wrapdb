@@ -21,9 +21,6 @@ defines = [
 ]
 c_args = []
 
-asm_opt = get_option('asm')
-asm = 'asm'
-
 is_bsd = host_machine.system() in ['dragonfly', 'freebsd', 'netbsd', 'openbsd']
 is_darwin = host_machine.system() == 'darwin'
 is_linux = host_machine.system() in ['linux', 'android']
@@ -39,6 +36,14 @@ is_arm = host_machine.cpu_family() == 'arm'
 is_ppc64 = host_machine.cpu_family() == 'ppc64'
 is_riskv64 = host_machine.cpu_family() == 'riscv64'
 is_loongarch64 = host_machine.cpu_family() == 'loongarch64'
+
+asm_opt = get_option('asm')
+if asm_opt.disabled()
+  asm = 'no-asm'
+else
+  asm = 'asm'
+endif
+arch_subdir = ''
 
 if is_bsd
   if is_x86
@@ -108,11 +113,17 @@ else
   asm = 'no-asm'
 endif
 
-if asm_opt.disabled()
-  asm = 'no-asm'
-elif asm_opt.enabled() and asm == 'no-asm'
+# do we have a pre-generated sub directory for the CPU/OS combination
+if arch_subdir == ''
   error(
-    'Unsupported arch+OS combo: ' + host_machine.cpu_family() + ' + ' + host_machine.system(),
+    'Unsupported CPU/OS combo: ' + host_machine.cpu_family() + ' / ' + host_machine.system(),
+  )
+endif
+
+# do we have assembler support, if requested
+if asm_opt.enabled() and asm == 'no-asm'
+  error(
+    'Assembler unsupported on CPU/OS combo: ' + host_machine.cpu_family() + ' / ' + host_machine.system(),
   )
 endif
 
@@ -120,6 +131,7 @@ endif
 # binutils >= 2.40 or LLVM >= 16 to assemble. With an older assembler use the
 # `asm_avx2` configs, which OpenSSL generates without the AVX-512 and AVX-IFMA
 # code paths.
+# Windows assembler code is not processed by the compiler!
 if asm == 'asm' and is_x86_64 and not is_windows and not compiler.compiles(
   'void f(void) { __asm__("{vex} vpmadd52luq 0(%rsi), %ymm1, %ymm3"); }',
   name: 'assembler supports AVX-IFMA',
@@ -127,13 +139,23 @@ if asm == 'asm' and is_x86_64 and not is_windows and not compiler.compiles(
   asm = 'asm_avx2'
 endif
 
+summary(
+  {
+    'OS': host_machine.system(),
+    'CPU family': host_machine.cpu_family(),
+    'architecture': arch_subdir,
+    'assembler': asm,
+  },
+)
+
 if asm == 'no-asm'
   c_args += ['-DOPENSSL_NO_ASM']
 endif
 
 # Make sure to generate configs in case they are not already
+configuration_directory = 'generated-config' / 'archs' / arch_subdir / asm
 fs = import('fs')
-if not fs.exists('generated-config/archs' / arch_subdir)
+if not fs.is_file(configuration_directory / 'meson.build')
   perl_program = find_program(
     'perl',
     native: true,
@@ -161,7 +183,9 @@ if not fs.exists('generated-config/archs' / arch_subdir)
       native: true,
     )
   endif
-  message('Generating OpenSSL configuration ...')
+  message(
+    'Generating OpenSSL configuration for ' + arch_subdir + ' with ' + asm + ' ...',
+  )
   run_command(
     'generator.py',
     '--outdir',
@@ -177,9 +201,12 @@ if not fs.exists('generated-config/archs' / arch_subdir)
     check: true,
     console: true,
   )
+  summary('generated configuration', configuration_directory)
+else
+  summary('pre-generated configuration', configuration_directory)
 endif
 
-subdir('generated-config' / 'archs' / arch_subdir / asm)
+subdir(configuration_directory)
 
 soversion = meson.project_version().split('.')[0] + openssl_soversion_suffix
 
