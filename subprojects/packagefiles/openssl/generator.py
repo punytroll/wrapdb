@@ -43,18 +43,15 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
     # Windows arch is special in some ways
     is_win = arch.startswith('VC-WIN')
     
+    configure_environment = os.environ.copy()
+    # Configure writes the currently running perl (the one we found with meson and passed here) into the Makefiles, but only if PERL is not set.
+    configure_environment.pop('PERL', None)
     # Configure OpenSSL for this arch
-    cmd = [perl_program_path, 'Configure'] + COPTS + [arch]
-    env = os.environ.copy()
-    env['CC'] = 'gcc'
-    # Configure writes the currently running perl (the one we want) into the Makefiles, but only if no PERL is set
-    env.pop('PERL', None)
+    configure_command = [perl_program_path, 'Configure'] + COPTS + [arch]
     if asm == 'no-asm':
-        cmd.append(asm)
-    elif asm == 'asm_avx2':
-        env['CC'] = 'fake_gcc.py'
-    subprocess.check_call(cmd, env=env)
-
+        configure_command.append(asm)
+    subprocess.check_call(configure_command, env=configure_environment)
+    
     # Convert configdata.pm to json, then load it in python
     def configdata(varname):
         code = f'print encode_json(\\%{varname});'
@@ -62,14 +59,9 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
         return json.loads(stdout)
     unified_info = configdata('unified_info')
     target = configdata('target')
-
+    
     rel_base_dir = Path('generated-config', 'archs', arch, asm)
     configuration_output_directory = output_directory / rel_base_dir
-
-    # Generate a target and copy it into output_directory
-    env = os.environ.copy()
-    env['CC'] = 'gcc'
-    env['ASM'] = 'nasm'
     
     def _copy(filename):
         destination = Path(configuration_output_directory, filename)
@@ -82,7 +74,7 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
     def _generate(filename):
         if filename in generated_files:
             return
-        subprocess.check_call([make_program_path, filename], env=env)
+        subprocess.check_call([make_program_path, filename])
         generated_files.add(filename)
         _copy(filename)
 
