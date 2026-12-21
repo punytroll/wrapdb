@@ -131,8 +131,10 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
             for d in unified_info['depends'].get(target, []):
                 self._add_sources(d, visited)
 
-            sources = unified_info['sources'].get(target, [])
-            sources += unified_info['shared_sources'].get(target, [])
+            sources = (
+                unified_info['sources'].get(target, [])
+                + unified_info['shared_sources'].get(target, [])
+            )
             if sources:
                 for src in sources:
                     self._add_sources(src, visited)
@@ -184,7 +186,9 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
         raise SystemExit('OpenSSL CLI target not found in configuration.')
     
     configuration_output_directory.mkdir(parents=True, exist_ok=True)
-    with Path(configuration_output_directory, 'meson.build').open('w', encoding='utf-8') as f:
+    meson_build_file = configuration_output_directory / 'meson.build'
+    temporary_meson_build_file = configuration_output_directory / 'meson.build.tmp'
+    with temporary_meson_build_file.open('w', encoding='utf-8') as f:
         write_list(f, f'openssl_libraries', libraries)
         f.write(f'openssl_soversion_suffix = {soversion_suffix!r}\n')
         for openssl_target, meson_target in [
@@ -201,10 +205,10 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
             includes.append(Path(rel_base_dir, 'crypto').as_posix())
             includes.append(Path(rel_base_dir, 'apps').as_posix())
             cargs = [f'-D{i}' for i in t.defines]
-            write_paths(f, f'{meson_target}_sources', t.sources)
+            write_paths(f, f'{meson_target}_sources', sorted(t.sources))
             write_paths(f, f'{meson_target}_includes', includes)
             write_list(f, f'{meson_target}_c_args', cargs)
-            write_paths(f, f'{meson_target}_winres', t.winres)
+            write_paths(f, f'{meson_target}_winres', sorted(t.winres))
             link_args = []
             if '-Wl,-Bsymbolic' in target.get('shared_ldflag').split():
                 link_args.append('-Wl,-Bsymbolic')
@@ -212,8 +216,9 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
             f.write(f'{meson_target}_ld_script = {t.ld_script!r}\n')
             f.write(f'{meson_target}_vs_module_defs = {t.windef!r}\n')
     
-    # Cleanup
+    # cleanup and finalisation
     subprocess.check_call([make_program_path, 'distclean'])
+    temporary_meson_build_file.replace(meson_build_file)
 
 def executable(path: str) -> str:
     executable_path = shutil.which(path)

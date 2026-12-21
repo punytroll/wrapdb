@@ -62,16 +62,15 @@ class CreateRelease:
         directory = self.wrap_section.get('directory', self.name)
         srcdir = Path('subprojects', 'packagefiles', patch_directory)
         destdir = Path(self.tempdir, directory)
+        shutil.copytree(srcdir, destdir)
 
         # If there is a generator script, run it inside the wrap source tree.
-        if Path(srcdir, 'generator.py').exists():
-            workdir = Path('subprojects', directory)
-            generator = Path(workdir / 'generator.py').absolute()
+        if (srcdir / 'generator.py').exists():
             subprocess.check_call(['meson', 'subprojects', 'download', self.name])
-            subprocess.check_call([sys.executable, generator, '--outdir', srcdir], cwd=workdir)
-            shutil.copytree(workdir / 'generated-config', destdir)
+            workdir = Path('subprojects', directory)
+            generator = (workdir / 'generator.py').resolve()
+            subprocess.check_call([sys.executable, generator, '--outdir', destdir.resolve()], cwd=workdir)
 
-        shutil.copytree(srcdir, destdir)
         # If no specific license is specified, copy wrapdb's
         license_file = destdir / 'LICENSE.build'
         if not license_file.exists():

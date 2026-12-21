@@ -34,7 +34,7 @@ is_mips64 = host_machine.cpu_family() == 'mips64'
 is_s390x = host_machine.cpu_family() == 's390x'
 is_arm = host_machine.cpu_family() == 'arm'
 is_ppc64 = host_machine.cpu_family() == 'ppc64'
-is_riskv64 = host_machine.cpu_family() == 'riscv64'
+is_riscv64 = host_machine.cpu_family() == 'riscv64'
 is_loongarch64 = host_machine.cpu_family() == 'loongarch64'
 
 asm_opt = get_option('asm')
@@ -50,8 +50,6 @@ if is_bsd
     arch_subdir = 'BSD-x86'
   elif is_x86_64
     arch_subdir = 'BSD-x86_64'
-  else
-    asm = 'no-asm'
   endif
 elif is_darwin
   if is_x86
@@ -60,8 +58,6 @@ elif is_darwin
     arch_subdir = 'darwin64-arm64-cc'
   elif is_x86_64
     arch_subdir = 'darwin64-x86_64-cc'
-  else
-    asm = 'no-asm'
   endif
 elif is_linux
   if is_aarch64
@@ -78,20 +74,16 @@ elif is_linux
     arch_subdir = 'linux64-loongarch64'
   elif is_mips64
     arch_subdir = 'linux64-mips64'
-  elif is_riskv64
+  elif is_riscv64
     arch_subdir = 'linux64-riscv64'
   elif is_s390x
     arch_subdir = 'linux64-s390x'
-  else
-    asm = 'no-asm'
   endif
 elif is_sunos
   if is_x86
     arch_subdir = 'solaris-x86-gcc'
   elif is_x86_64
     arch_subdir = 'solaris64-x86_64-gcc'
-  else
-    asm = 'no-asm'
   endif
 elif is_windows
   if is_x86 or is_x86_64
@@ -106,11 +98,7 @@ elif is_windows
   elif is_aarch64
     arch_subdir = 'VC-WIN64-ARM'
     asm = 'no-asm'
-  else
-    asm = 'no-asm'
   endif
-else
-  asm = 'no-asm'
 endif
 
 # do we have a pre-generated sub directory for the CPU/OS combination
@@ -345,7 +333,7 @@ endif
 
 public_include_directories = [
   'include',
-  'generated-config' / 'archs' / arch_subdir / asm,
+  configuration_directory / 'include',
 ]
 
 libcrypto_lib = library(

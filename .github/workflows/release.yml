@@ -28,8 +28,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: generated-windows-artifacts
-          path: |
-            **/generated-config/**/*
+          path: generated-windows-artifacts/
           if-no-files-found: ignore
 
   create_release:
