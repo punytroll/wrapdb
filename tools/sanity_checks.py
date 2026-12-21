@@ -32,7 +32,7 @@ import textwrap
 import zipfile
 
 from pathlib import Path
-from utils import CIConfig, ProjectCIConfig, Releases, Version, ci_group, is_ci, is_alpinelike, is_debianlike, is_macos, is_windows, is_msys, read_wrap, FormattingError, format_meson, format_wrap
+from utils import CIConfig, Releases, Version, ci_group, is_ci, is_alpinelike, is_msys, read_wrap, FormattingError, format_meson, format_wrap
 
 MINIMUM_MESON_VERSION = '0.56.0'  # also in README.md
 PERMITTED_FILES = {'generator.py', 'meson.build', 'meson_options.txt', 'meson.options', 'LICENSE.build'}
@@ -529,7 +529,7 @@ class TestReleases(unittest.TestCase):
         options += self.ci_config.get_option_arguments(name)
         if Path(builddir, 'meson-private', 'cmd_line.txt').exists():
             options.append('--wipe')
-        meson_env = self.install_packages(ci)
+        meson_env = self.ci_config.install_packages(name)
 
         def do_setup(builddir, options, meson_env):
             res = subprocess.run(['meson', 'setup', builddir] + options, env=meson_env)
@@ -612,46 +612,6 @@ class TestReleases(unittest.TestCase):
                     print(log_file.read_text(encoding='utf-8'))
                 raise
         subprocess.check_call(['meson', 'install', '-C', builddir, '--destdir', 'pkg'])
-
-    def install_packages(self, ci: ProjectCIConfig) -> dict[str, str]:
-        debian_packages = ci.get('debian_packages', [])
-        brew_packages = ci.get('brew_packages', [])
-        choco_packages = ci.get('choco_packages', [])
-        msys_packages = ci.get('msys_packages', [])
-        alpine_packages = ci.get('alpine_packages', [])
-        python_packages = ci.get('python_packages', [])
-        meson_env = os.environ.copy()
-        def do_install(kind, cmd, packages):
-            if is_ci():
-                with ci_group(f'install {kind} packages'):
-                    subprocess.check_call(cmd + packages)
-            else:
-                s = ', '.join(packages)
-                print(f'The following packages could be required: {s}')
-        if debian_packages and is_debianlike():
-            do_install('Debian', ['sudo', 'apt-get', '-y', 'install', '--no-install-recommends'], debian_packages)
-        elif brew_packages and is_macos():
-            do_install('Homebrew', ['brew', 'install', '-y', '--quiet'], brew_packages)
-            if is_ci():
-                # Ensure binaries from keg-only formulas are available (e.g. bison).
-                out = subprocess.check_output(['brew', '--prefix'] + brew_packages)
-                for prefix in out.decode().split('\n'):
-                    bindir = Path(prefix) / 'bin'
-                    if bindir.exists():
-                        meson_env['PATH'] = str(bindir) + ':' + meson_env['PATH']
-        elif choco_packages and is_windows():
-            do_install('Chocolatey', ['choco', 'install', '-y'], choco_packages)
-            if is_ci() and 'nasm' in choco_packages:
-                # nasm is not added into PATH by default:
-                # https://bugzilla.nasm.us/show_bug.cgi?id=3392224.
-                meson_env['PATH'] = 'C:\\Program Files\\NASM;' + meson_env['PATH']
-        elif msys_packages and is_msys():
-            do_install('MSYS2', ['sh', '-lc', 'pacboy --noconfirm sync $(printf "%s:p " $@)', 'pacboy'], msys_packages)
-        elif alpine_packages and is_alpinelike():
-            do_install('Alpine', ['sudo', 'apk', 'add'], alpine_packages)
-        if python_packages:
-            do_install('Python', [sys.executable, '-m', 'pip', 'install'], python_packages)
-        return meson_env
 
     def is_permitted_file(self, subproject: str, filename: str) -> bool:
         if filename in PERMITTED_FILES:
@@ -851,8 +811,7 @@ class TestReleases(unittest.TestCase):
         # ensure we have an unpacked source tree
         source_dir = self.ensure_source_dir(name, wrap)
         # install packages and set PATH
-        ci = self.ci_config.get(name, {})
-        meson_env = self.install_packages(ci)
+        meson_env = self.ci_config.install_packages(name)
 
         source_meson_file = source_dir / 'meson.build'
         source_meson_contents = source_meson_file.read_bytes()

@@ -149,6 +149,14 @@ class ProjectReleases(T.TypedDict):
 class Releases(T.Dict[str, ProjectReleases], _JSONFile):
     FILENAME = 'releases.json'
 
+    def unreleased(self) -> T.Iterator[T.Tuple[str, str]]:
+        stdout = subprocess.check_output(['git', 'tag'], text=True)
+        tags = set(stdout.splitlines())
+        for name, info in self.items():
+            latest_tag = f"{name}_{info['versions'][0]}"
+            if latest_tag not in tags:
+                yield name, latest_tag
+
 class ProjectCIConfig(T.TypedDict):
     build_on: T.NotRequired[dict[str, bool]]
     build_options: T.NotRequired[list[str]]
@@ -180,6 +188,47 @@ class CIConfig(T.Dict[str, ProjectCIConfig], _JSONFile):
         opts = [o for o in global_opts if not o.startswith(f'{name}:')]
         opts += self.get(name, {}).get('build_options', [])
         return [f'-D{o}' for o in opts]
+
+    def install_packages(self, name: str) -> dict[str, str]:
+        ci = self.get(name, {})
+        debian_packages = ci.get('debian_packages', [])
+        brew_packages = ci.get('brew_packages', [])
+        choco_packages = ci.get('choco_packages', [])
+        msys_packages = ci.get('msys_packages', [])
+        alpine_packages = ci.get('alpine_packages', [])
+        python_packages = ci.get('python_packages', [])
+        environment = os.environ.copy()
+        def do_install(kind, cmd, packages):
+            if is_ci():
+                with ci_group(f'install {kind} packages'):
+                    subprocess.check_call(cmd + packages)
+            else:
+                s = ', '.join(packages)
+                print(f'The following packages could be required: {s}')
+        if debian_packages and is_debianlike():
+            do_install('Debian', ['sudo', 'apt-get', '-y', 'install', '--no-install-recommends'], debian_packages)
+        elif brew_packages and is_macos():
+            do_install('Homebrew', ['brew', 'install', '-y', '--quiet'], brew_packages)
+            if is_ci():
+                # Ensure binaries from keg-only formulas are available (e.g. bison).
+                out = subprocess.check_output(['brew', '--prefix'] + brew_packages)
+                for prefix in out.decode().split('\n'):
+                    bindir = Path(prefix) / 'bin'
+                    if bindir.exists():
+                        environment['PATH'] = str(bindir) + ':' + environment['PATH']
+        elif choco_packages and is_windows():
+            do_install('Chocolatey', ['choco', 'install', '-y'], choco_packages)
+            if is_ci() and 'nasm' in choco_packages:
+                # nasm is not added into PATH by default:
+                # https://bugzilla.nasm.us/show_bug.cgi?id=3392224.
+                environment['PATH'] = 'C:\\Program Files\\NASM;' + environment['PATH']
+        elif msys_packages and is_msys():
+            do_install('MSYS2', ['sh', '-lc', 'pacboy --noconfirm sync $(printf "%s:p " $@)', 'pacboy'], msys_packages)
+        elif alpine_packages and is_alpinelike():
+            do_install('Alpine', ['sudo', 'apk', 'add'], alpine_packages)
+        if python_packages:
+            do_install('Python', [sys.executable, '-m', 'pip', 'install'], python_packages)
+        return environment
 
 def wrap_path(name: str) -> Path:
     return Path('subprojects', f'{name}.wrap')

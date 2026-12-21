@@ -62,14 +62,8 @@ class CreateRelease:
         directory = self.wrap_section.get('directory', self.name)
         srcdir = Path('subprojects', 'packagefiles', patch_directory)
         destdir = Path(self.tempdir, directory)
-        shutil.copytree(srcdir, destdir)
 
-        # If there is a generator script, run it inside the wrap source tree.
-        if (srcdir / 'generator.py').exists():
-            subprocess.check_call(['meson', 'subprojects', 'download', self.name])
-            workdir = Path('subprojects', directory)
-            generator = (workdir / 'generator.py').resolve()
-            subprocess.check_call([sys.executable, generator, '--outdir', destdir.resolve()], cwd=workdir)
+        shutil.copytree(srcdir, destdir)
 
         # If no specific license is specified, copy wrapdb's
         license_file = destdir / 'LICENSE.build'
@@ -192,13 +186,8 @@ def generate_site(releases: Releases) -> None:
 
 def run(repo: T.Optional[str], token: T.Optional[str]) -> None:
     releases = Releases.load()
-    stdout = subprocess.check_output(['git', 'tag'])
-    tags = [t.strip() for t in stdout.decode().splitlines()]
-    for name, info in releases.items():
-        versions = info['versions']
-        latest_tag = f'{name}_{versions[0]}'
-        if latest_tag not in tags:
-            CreateRelease(repo, token, latest_tag)
+    for _, latest_tag in releases.unreleased():
+        CreateRelease(repo, token, latest_tag)
     generate_site(releases)
 
 if __name__ == '__main__':

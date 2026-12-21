@@ -21,9 +21,11 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ilammy/msvc-dev-cmd@v1
+      - name: Install Meson
+        run: python -m pip install meson
       - name: Generate Windows artifacts
         run: |
-          python3 ./tools/create_release.py
+          python ./tools/generate_artifacts.py --output generated-windows-artifacts
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
@@ -40,12 +42,19 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Download artifact
+      - name: Download Windows artifacts
         uses: actions/download-artifact@v8
         with:
           pattern: generated-windows-artifacts
           merge-multiple: true
           path: generated-windows-artifacts
+      - name: Install Meson
+        run: |
+          sudo apt-get update
+          python3 -m pip install meson
+      - name: Generate remaining artifacts
+        run: |
+          python3 tools/generate_artifacts.py --include generated-windows-artifacts
       - name: Upload release assets
         run: |
           ./tools/create_release.py ${{ github.repository }} ${{ secrets.GITHUB_TOKEN }}
