@@ -37,7 +37,7 @@ ARCHITECTURES = {
     'VC-WIN64A': WITH_ASSEMBLY,
 }
 
-COPTS = ['no-comp', 'no-module']
+COPTS = ['no-afalgen', 'no-comp', 'no-module', 'no-uplink']
 
 def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
     # Windows arch is special in some ways
