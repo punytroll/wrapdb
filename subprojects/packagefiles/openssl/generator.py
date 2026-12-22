@@ -37,7 +37,7 @@ ARCHITECTURES = {
     'VC-WIN64A': WITH_ASSEMBLY,
 }
 
-COPTS = ['no-afalgen', 'no-comp', 'no-module', 'no-uplink']
+COPTS = ['no-afalgeng', 'no-comp', 'no-module', 'no-uplink']
 
 def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
     # Windows arch is special in some ways
@@ -59,6 +59,7 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
         return json.loads(stdout)
     unified_info = configdata('unified_info')
     target = configdata('target')
+    config = configdata('config')
     
     rel_base_dir = Path('generated-config', 'archs', arch, asm)
     configuration_output_directory = output_directory / rel_base_dir
@@ -92,7 +93,17 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
         def __init__(self, name):
             self.name = name
             self.includes = []
-            self.defines = unified_info['defines'].get(name, []) + target['defines']
+            defines = unified_info['defines'].get(name, []) + target['defines']
+            self.cargs = [f'-D{define}' for define in defines]
+            self.link_args = []
+            if name in ('libcrypto', 'libssl'):
+                self.cargs += (target.get('lib_cppflags') or '').split()
+                for source in (target, config):
+                    self.cargs += [f'-D{lib_define}' for lib_define in source.get('lib_defines') or []]
+                self.link_args = [
+                    flag for flag in (target.get('shared_ldflag') or '').split()
+                    if flag in ('-Wl,-Bsymbolic', '-Wl,-znodelete')
+                ]
             self.sources = set()
             self.winres = set()
             self.windef = ''
@@ -204,15 +215,11 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
                     includes.append(Path(rel_base_dir, i).as_posix())
             includes.append(Path(rel_base_dir, 'crypto').as_posix())
             includes.append(Path(rel_base_dir, 'apps').as_posix())
-            cargs = [f'-D{i}' for i in t.defines]
             write_paths(f, f'{meson_target}_sources', sorted(t.sources))
             write_paths(f, f'{meson_target}_includes', includes)
-            write_list(f, f'{meson_target}_c_args', cargs)
+            write_list(f, f'{meson_target}_c_args', t.cargs)
             write_paths(f, f'{meson_target}_winres', sorted(t.winres))
-            link_args = []
-            if '-Wl,-Bsymbolic' in target.get('shared_ldflag').split():
-                link_args.append('-Wl,-Bsymbolic')
-            write_list(f, f'{meson_target}_link_args', link_args)
+            write_list(f, f'{meson_target}_link_args', t.link_args)
             f.write(f'{meson_target}_ld_script = {t.ld_script!r}\n')
             f.write(f'{meson_target}_vs_module_defs = {t.windef!r}\n')
     

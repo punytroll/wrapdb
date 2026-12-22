@@ -9,7 +9,7 @@ project(
 
 compiler = meson.get_compiler('c')
 
-dependencies = [
+common_dependencies = [
   # TODO: Make this optionally added once we have threading configurable via options
   dependency('threads'),
 ]
@@ -19,7 +19,7 @@ defines = [
   # is able to create a malicious DLL in one of the default search paths.
   'OPENSSL_NO_HW',
 ]
-c_args = []
+common_c_args = []
 
 is_bsd = host_machine.system() in ['dragonfly', 'freebsd', 'netbsd', 'openbsd']
 is_darwin = host_machine.system() == 'darwin'
@@ -137,7 +137,7 @@ summary(
 )
 
 if asm == 'no-asm'
-  c_args += ['-DOPENSSL_NO_ASM']
+  common_c_args += ['-DOPENSSL_NO_ASM']
 endif
 
 # Make sure to generate configs in case they are not already
@@ -205,15 +205,11 @@ if is_windows
     'OPENSSLDIR="C:\\Program Files\\Common Files\\SSL"',
     'ENGINESDIR="NUL"',
     'MODULESDIR="NUL"',
-    'OPENSSL_SYS_WIN32',
-    'WIN32_LEAN_AND_MEAN',
-    'L_ENDIAN',
-    '_CRT_SECURE_NO_DEPRECATE',
-    'UNICODE',
-    '_UNICODE',
   ]
   if compiler.get_argument_syntax() == 'msvc'
-    c_args += ['-wd4090', '-Gs0', '-GF', '-Gy', '-nologo']
+    # Upstream OpenSSL also suppresses C4090 due to false positives.
+    # '-Gs0' was removed from OpenSSL 3.5.9.
+    common_c_args += ['-wd4090']
   endif
 elif is_darwin
   defines += [
@@ -221,7 +217,7 @@ elif is_darwin
     'ENGINESDIR="/dev/null"',
     'MODULESDIR="/dev/null"',
   ]
-  c_args += ['-Wno-missing-field-initializers']
+  common_c_args += ['-Wno-missing-field-initializers']
 elif is_sunos
   defines += [
     'OPENSSLDIR="/etc/ssl"',
@@ -236,14 +232,14 @@ else
     'ENGINESDIR="/dev/null"',
     'MODULESDIR="/dev/null"',
   ]
-  c_args += ['-Wno-missing-field-initializers']
+  common_c_args += ['-Wno-missing-field-initializers']
   if compiler.get_id() != 'clang'
-    c_args += ['-Wno-old-style-declaration']
+    common_c_args += ['-Wno-old-style-declaration']
   endif
 endif
 
 foreach library : openssl_libraries
-  dependencies += [
+  common_dependencies += [
     compiler.find_library(library),
   ]
 endforeach
@@ -259,7 +255,7 @@ if get_option('default_library') == 'static'
 endif
 
 foreach define : defines
-  c_args += ['-D' + define]
+  common_c_args += ['-D' + define]
 endforeach
 
 libcrypto_link_depends = []
@@ -269,24 +265,24 @@ libcrypto_kwargs = {}
 libssl_kwargs = {}
 if is_windows
   # handle assembler files that need preprocessing by the compiler
-  asm_for_preprocessing_sources = []
+  sources_for_preprocessing = []
   other_sources = []
   foreach source : libcrypto_sources
     if source.endswith('.S')
-      asm_for_preprocessing_sources += source
+      sources_for_preprocessing += source
     else
       other_sources += source
     endif
   endforeach
-  if asm_for_preprocessing_sources.length() > 0
+  if sources_for_preprocessing.length() > 0
     preprocessing_c_args = ['-D__ASSEMBLER__']
     if compiler.get_argument_syntax() == 'msvc'
       preprocessing_c_args += '/TC'
     endif
     libcrypto_sources = other_sources + compiler.preprocess(
-      asm_for_preprocessing_sources,
+      sources_for_preprocessing,
       output: '@BASENAME@.asm',
-      compile_args: c_args + libcrypto_c_args + preprocessing_c_args,
+      compile_args: common_c_args + libcrypto_c_args + preprocessing_c_args,
       include_directories: libcrypto_includes,
     )
   endif
@@ -338,10 +334,10 @@ public_include_directories = [
 
 libcrypto_lib = library(
   'crypto',
-  dependencies: dependencies,
+  dependencies: common_dependencies,
   sources: libcrypto_sources,
   include_directories: libcrypto_includes,
-  c_args: [c_args, libcrypto_c_args],
+  c_args: [common_c_args, libcrypto_c_args],
   link_args: libcrypto_link_args,
   link_depends: libcrypto_link_depends,
   kwargs: libcrypto_kwargs,
@@ -352,17 +348,17 @@ libcrypto_lib = library(
 
 libcrypto_dep = declare_dependency(
   include_directories: public_include_directories,
-  dependencies: dependencies,
+  dependencies: common_dependencies,
   link_with: libcrypto_lib,
 )
 meson.override_dependency('libcrypto', libcrypto_dep)
 
 libssl_lib = library(
   'ssl',
-  dependencies: dependencies + [libcrypto_dep],
+  dependencies: common_dependencies + [libcrypto_dep],
   sources: libssl_sources,
   include_directories: libssl_includes,
-  c_args: [c_args, libssl_c_args],
+  c_args: [common_c_args, libssl_c_args],
   link_args: libssl_link_args,
   link_depends: libssl_link_depends,
   kwargs: libssl_kwargs,
@@ -373,7 +369,7 @@ libssl_lib = library(
 
 libssl_dep = declare_dependency(
   include_directories: public_include_directories,
-  dependencies: dependencies + [libcrypto_dep],
+  dependencies: common_dependencies + [libcrypto_dep],
   link_with: libssl_lib,
 )
 meson.override_dependency('libssl', libssl_dep)
@@ -387,10 +383,10 @@ cli_opt = get_option('build_cli')
 openssl_cli = executable(
   'openssl',
   build_by_default: cli_opt,
-  dependencies: dependencies + [openssl_dep],
+  dependencies: common_dependencies + [openssl_dep],
   sources: openssl_sources,
   include_directories: openssl_includes,
   link_depends: openssl_link_depends,
-  c_args: [c_args, openssl_c_args],
+  c_args: [common_c_args, openssl_c_args],
   install: cli_opt,
 )
