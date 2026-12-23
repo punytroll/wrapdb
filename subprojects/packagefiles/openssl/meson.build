@@ -142,8 +142,8 @@ endif
 
 # Make sure to generate configs in case they are not already
 configuration_directory = 'generated-config' / 'archs' / arch_subdir / asm
-fs = import('fs')
-if not fs.is_file(configuration_directory / 'meson.build')
+fs_module = import('fs')
+if not fs_module.is_file(configuration_directory / 'meson.build')
   perl_program = find_program(
     'perl',
     native: true,
@@ -196,7 +196,7 @@ endif
 
 subdir(configuration_directory)
 
-soversion = meson.project_version().split('.')[0] + openssl_soversion_suffix
+openssl_soversion = meson.project_version().split('.')[0] + openssl_soversion_suffix
 
 # Build options specific to OS, engines are disabled on purpose for the same reasons as `OPENSSL_NO_HW` above
 if is_windows
@@ -341,7 +341,7 @@ libcrypto_lib = library(
   link_args: libcrypto_link_args,
   link_depends: libcrypto_link_depends,
   kwargs: libcrypto_kwargs,
-  soversion: soversion,
+  soversion: openssl_soversion,
   name_prefix: 'lib',
   install: true,
 )
@@ -362,7 +362,7 @@ libssl_lib = library(
   link_args: libssl_link_args,
   link_depends: libssl_link_depends,
   kwargs: libssl_kwargs,
-  soversion: soversion,
+  soversion: openssl_soversion,
   name_prefix: 'lib',
   install: true,
 )

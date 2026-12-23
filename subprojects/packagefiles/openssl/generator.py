@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
 
-import os
-import subprocess
-import json
-import shutil
-import sys
-import textwrap
 import argparse
-import tempfile
-
+import json
+import os
 from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
 
 WITHOUT_ASSEMBLY = ('no-asm',)
 WITH_ASSEMBLY = ('asm', 'no-asm')
@@ -50,6 +48,9 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
     configure_command = [perl_program_path, 'Configure'] + COPTS + [arch]
     if asm == 'no-asm':
         configure_command.append(asm)
+    elif asm == 'asm_avx2':
+        # OpenSSL records CC in the Makefile used by its perlasm scripts.
+        configure_environment['CC'] = shlex.join([sys.executable, 'avx2_compiler_stub.py'])
     subprocess.check_call(configure_command, env=configure_environment)
     
     # Convert configdata.pm to json, then load it in python
