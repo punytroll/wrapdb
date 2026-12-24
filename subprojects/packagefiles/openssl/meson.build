@@ -13,12 +13,7 @@ common_dependencies = [
   # TODO: Make this optionally added once we have threading configurable via options
   dependency('threads'),
 ]
-defines = [
-  # Compile out hardware engines. Most are stubs that dynamically load
-  # the real driver but that poses a security liability when an attacker
-  # is able to create a malicious DLL in one of the default search paths.
-  'OPENSSL_NO_HW',
-]
+defines = []
 common_c_args = []
 
 is_bsd = host_machine.system() in ['dragonfly', 'freebsd', 'netbsd', 'openbsd']
@@ -143,10 +138,6 @@ summary(
   },
 )
 
-if asm == 'no-asm'
-  common_c_args += ['-DOPENSSL_NO_ASM']
-endif
-
 # Make sure to generate configs in case they are not already
 configuration_directory = 'generated-config' / 'archs' / arch_subdir / asm
 fs_module = import('fs')
@@ -205,7 +196,7 @@ subdir(configuration_directory)
 
 openssl_soversion = meson.project_version().split('.')[0] + openssl_soversion_suffix
 
-# Build options specific to OS, engines are disabled on purpose for the same reasons as `OPENSSL_NO_HW` above
+# OS-specific build options
 if is_windows
   defines += [
     ## default of Win. See INSTALL in openssl repo.
@@ -250,16 +241,6 @@ foreach library : openssl_libraries
     compiler.find_library(library),
   ]
 endforeach
-
-# We may need to add some defines for static builds
-if get_option('default_library') == 'static'
-  defines += [
-    'OSSL_CRYPTO_DSO_CONF_H',
-    'DSO_NONE',
-    'DSO_EXTENSION=".so"',
-    'OPENSSL_NO_DSO',
-  ]
-endif
 
 foreach define : defines
   common_c_args += ['-D' + define]
