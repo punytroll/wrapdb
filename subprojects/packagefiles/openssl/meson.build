@@ -7,10 +7,10 @@ project(
   default_options: ['warning_level=1'],
 )
 
-compiler = meson.get_compiler('c')
+c_compiler = meson.get_compiler('c')
 
 common_dependencies = [
-  # TODO: Make this optionally added once we have threading configurable via options
+  # all generated OpenSSL configurations have thread support enabled
   dependency('threads'),
 ]
 defines = []
@@ -113,15 +113,15 @@ endif
 # probe the assembler for AVX-IFMA support
 if asm == 'asm' and is_x86_64
   if is_windows
-    nasm = meson.get_compiler('nasm')
-    supports_avx_ifma = nasm.compiles(
+    nasm_compiler = meson.get_compiler('nasm')
+    supports_avx_ifma = nasm_compiler.compiles(
       '{vex} vpmadd52luq ymm3, ymm1, [rsi]',
       name: 'NASM supports AVX-IFMA',
     )
   else
-    supports_avx_ifma = compiler.compiles(
+    supports_avx_ifma = c_compiler.compiles(
       'void f(void) { __asm__("{vex} vpmadd52luq 0(%rsi), %ymm1, %ymm3"); }',
-      name: 'assembler supports AVX-IFMA',
+      name: 'C compiler supports AVX-IFMA',
     )
   endif
   if supports_avx_ifma == false
@@ -204,7 +204,7 @@ if is_windows
     'ENGINESDIR="NUL"',
     'MODULESDIR="NUL"',
   ]
-  if compiler.get_argument_syntax() == 'msvc'
+  if c_compiler.get_argument_syntax() == 'msvc'
     # Upstream OpenSSL also suppresses C4090 due to false positives.
     # '-Gs0' was removed from OpenSSL 3.5.9.
     common_c_args += ['-wd4090']
@@ -231,14 +231,14 @@ else
     'MODULESDIR="/dev/null"',
   ]
   common_c_args += ['-Wno-missing-field-initializers']
-  if compiler.get_id() != 'clang'
+  if c_compiler.get_id() != 'clang'
     common_c_args += ['-Wno-old-style-declaration']
   endif
 endif
 
 foreach library : openssl_libraries
   common_dependencies += [
-    compiler.find_library(library),
+    c_compiler.find_library(library),
   ]
 endforeach
 
@@ -248,9 +248,9 @@ endforeach
 
 libcrypto_link_depends = []
 libssl_link_depends = []
-openssl_link_depends = []
 libcrypto_kwargs = {}
 libssl_kwargs = {}
+
 if is_windows
   # handle assembler files that need preprocessing by the compiler
   sources_for_preprocessing = []
@@ -264,10 +264,10 @@ if is_windows
   endforeach
   if sources_for_preprocessing.length() > 0
     preprocessing_c_args = ['-D__ASSEMBLER__']
-    if compiler.get_argument_syntax() == 'msvc'
+    if c_compiler.get_argument_syntax() == 'msvc'
       preprocessing_c_args += '/TC'
     endif
-    libcrypto_sources = other_sources + compiler.preprocess(
+    libcrypto_sources = other_sources + c_compiler.preprocess(
       sources_for_preprocessing,
       output: '@BASENAME@.asm',
       compile_args: common_c_args + libcrypto_c_args + preprocessing_c_args,
@@ -275,43 +275,49 @@ if is_windows
     )
   endif
 
-  # handle Windows symbol and versioning files
-  windows = import('windows')
-  libcrypto_sources += windows.compile_resources(libcrypto_winres)
-  libcrypto_kwargs += {
-    'vs_module_defs': libcrypto_vs_module_defs,
-  }
-  libcrypto_link_depends += [
-    libcrypto_winres,
-    libcrypto_vs_module_defs,
-  ]
-  libssl_sources += windows.compile_resources(libssl_winres)
-  libssl_kwargs += {
-    'vs_module_defs': libssl_vs_module_defs,
-  }
-  libssl_link_depends += [
-    libssl_winres,
-    libssl_vs_module_defs,
-  ]
-  openssl_sources += windows.compile_resources(openssl_winres)
-  openssl_link_depends += openssl_winres
-else
-  # add version scripts if set and supported
-  if libcrypto_ld_script != ''
-    libcrypto_link_args += compiler.get_supported_link_arguments(
-      '-Wl,--version-script,@0@'.format(
-        meson.current_source_dir() / libcrypto_ld_script,
-      ),
+  windows_module = import('windows')
+  openssl_sources += windows_module.compile_resources(openssl_winres)
+endif
+
+# handle library symbol exports and version resources for shared libraries
+if get_option('default_library') != 'static'
+  if is_windows
+    libcrypto_kwargs += {
+      'vs_module_defs': libcrypto_vs_module_defs,
+    }
+    libssl_kwargs += {
+      'vs_module_defs': libssl_vs_module_defs,
+    }
+    # pass DLL resources directly to the linker to keep them out of static libraries
+    # even if default_library=both
+    foreach compiled_resource : windows_module.compile_resources(
+      libcrypto_winres,
     )
-    libcrypto_link_depends += libcrypto_ld_script
-  endif
-  if libssl_ld_script != ''
-    libssl_link_args += compiler.get_supported_link_arguments(
-      '-Wl,--version-script,@0@'.format(
-        meson.current_source_dir() / libssl_ld_script,
-      ),
-    )
-    libssl_link_depends += libssl_ld_script
+      libcrypto_link_args += compiled_resource.full_path()
+      libcrypto_link_depends += compiled_resource
+    endforeach
+    foreach compiled_resource : windows_module.compile_resources(libssl_winres)
+      libssl_link_args += compiled_resource.full_path()
+      libssl_link_depends += compiled_resource
+    endforeach
+  else
+    # add version scripts if set and supported
+    if libcrypto_ld_script != ''
+      libcrypto_link_args += c_compiler.get_supported_link_arguments(
+        '-Wl,--version-script,@0@'.format(
+          meson.current_source_dir() / libcrypto_ld_script,
+        ),
+      )
+      libcrypto_link_depends += libcrypto_ld_script
+    endif
+    if libssl_ld_script != ''
+      libssl_link_args += c_compiler.get_supported_link_arguments(
+        '-Wl,--version-script,@0@'.format(
+          meson.current_source_dir() / libssl_ld_script,
+        ),
+      )
+      libssl_link_depends += libssl_ld_script
+    endif
   endif
 endif
 
@@ -374,7 +380,6 @@ openssl_cli = executable(
   dependencies: common_dependencies + [openssl_dep],
   sources: openssl_sources,
   include_directories: openssl_includes,
-  link_depends: openssl_link_depends,
   c_args: [common_c_args, openssl_c_args],
   install: cli_opt,
 )

@@ -15,7 +15,6 @@
 # limitations under the License.
 
 from __future__ import annotations
-import io
 import sys
 import shutil
 import hashlib
@@ -23,10 +22,9 @@ import requests
 import tempfile
 import typing as T
 import subprocess
-import json
 
 from pathlib import Path
-from utils import CIConfig, Releases, is_ci, is_debianlike, read_wrap, write_wrap
+from utils import Releases, is_ci, read_wrap, write_wrap
 
 class CreateRelease:
     def __init__(self, repo: T.Optional[str], token: T.Optional[str], tag: str):
