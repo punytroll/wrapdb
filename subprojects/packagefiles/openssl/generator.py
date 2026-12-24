@@ -84,12 +84,15 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
         generated_files.add(filename)
         _copy(filename)
 
-    # Generate common dependencies
+    # generate common dependencies
     for filename in unified_info['depends']['']:
+        # skip OpenSSL's CMake, pkg-config and test configuration files
+        if filename.endswith(('.cmake', '.pc', '.cnf')):
+            continue
         if filename in unified_info['generate']:
             _generate(filename)
     
-    # Copy files generated during configuration
+    # copy files generated during configuration
     for filename, attributes in unified_info['attributes']['generate'].items():
         if 'skip' in attributes:
             _copy(filename)
