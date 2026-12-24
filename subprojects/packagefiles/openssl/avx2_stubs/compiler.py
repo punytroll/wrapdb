@@ -26,4 +26,4 @@ elif args in (['-v'], ['-x', 'c', '/dev/null', '-dM', '-E']):
     # Return neither so a newer host Clang cannot re-enable AVX-IFMA.
     pass
 else:
-    raise SystemExit(f'Unexpected fake_gcc.py arguments: {args!r}')
+    raise SystemExit(f'Unexpected compiler.py arguments: {args!r}')

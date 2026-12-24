@@ -32,7 +32,7 @@ ARCHITECTURES = {
     'solaris64-x86_64-gcc': WITH_AVX2_FALLBACK,
     'VC-WIN32': WITH_ASSEMBLY,
     'VC-WIN64-ARM': WITHOUT_ASSEMBLY,
-    'VC-WIN64A': WITH_ASSEMBLY,
+    'VC-WIN64A': WITH_AVX2_FALLBACK,
 }
 
 COPTS = ['no-afalgeng', 'no-comp', 'no-module', 'no-uplink']
@@ -41,17 +41,21 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
     # Windows arch is special in some ways
     is_win = arch.startswith('VC-WIN')
     
-    configure_environment = os.environ.copy()
+    generator_environment = os.environ.copy()
     # Configure writes the currently running perl (the one we found with meson and passed here) into the Makefiles, but only if PERL is not set.
-    configure_environment.pop('PERL', None)
+    generator_environment.pop('PERL', None)
     # Configure OpenSSL for this arch
     configure_command = [perl_program_path, 'Configure'] + COPTS + [arch]
     if asm == 'no-asm':
         configure_command.append(asm)
     elif asm == 'asm_avx2':
-        # OpenSSL records CC in the Makefile used by its perlasm scripts.
-        configure_environment['CC'] = shlex.join([sys.executable, 'avx2_compiler_stub.py'])
-    subprocess.check_call(configure_command, env=configure_environment)
+        stubs_directory = Path(__file__).resolve().parent / 'avx2_stubs'
+        if is_win:
+            generator_environment['PATH'] = str(stubs_directory) + os.pathsep + generator_environment['PATH']
+        else:
+            # OpenSSL records CC in the Makefile used by its perlasm scripts.
+            generator_environment['CC'] = shlex.join([sys.executable, str(stubs_directory / 'compiler.py')])
+    subprocess.check_call(configure_command, env=generator_environment)
     
     # Convert configdata.pm to json, then load it in python
     def configdata(varname):
@@ -76,7 +80,7 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
     def _generate(filename):
         if filename in generated_files:
             return
-        subprocess.check_call([make_program_path, filename])
+        subprocess.check_call([make_program_path, filename], env=generator_environment)
         generated_files.add(filename)
         _copy(filename)
 

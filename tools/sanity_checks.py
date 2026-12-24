@@ -143,7 +143,8 @@ PER_PROJECT_PERMITTED_FILES: dict[str, set[str]] = {
         'run_fortran.c',
     },
     'openssl': {
-        'avx2_compiler_stub.py',
+        'compiler.py',
+        'nasm.cmd',
     },
     'pcre': {
         'pcre.def',

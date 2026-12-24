@@ -115,16 +115,23 @@ if asm_opt.enabled() and asm == 'no-asm'
   )
 endif
 
-# The x86_64 `asm` configs contain AVX-IFMA instructions, which require
-# binutils >= 2.40 or LLVM >= 16 to assemble. With an older assembler use the
-# `asm_avx2` configs, which OpenSSL generates without the AVX-512 and AVX-IFMA
-# code paths.
-# Windows assembler code is not processed by the compiler!
-if asm == 'asm' and is_x86_64 and not is_windows and not compiler.compiles(
-  'void f(void) { __asm__("{vex} vpmadd52luq 0(%rsi), %ymm1, %ymm3"); }',
-  name: 'assembler supports AVX-IFMA',
-)
-  asm = 'asm_avx2'
+# probe the assembler for AVX-IFMA support
+if asm == 'asm' and is_x86_64
+  if is_windows
+    nasm = meson.get_compiler('nasm')
+    supports_avx_ifma = nasm.compiles(
+      '{vex} vpmadd52luq ymm3, ymm1, [rsi]',
+      name: 'NASM supports AVX-IFMA',
+    )
+  else
+    supports_avx_ifma = compiler.compiles(
+      'void f(void) { __asm__("{vex} vpmadd52luq 0(%rsi), %ymm1, %ymm3"); }',
+      name: 'assembler supports AVX-IFMA',
+    )
+  endif
+  if supports_avx_ifma == false
+    asm = 'asm_avx2'
+  endif
 endif
 
 summary(
