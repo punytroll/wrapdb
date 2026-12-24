@@ -4,10 +4,8 @@ import argparse
 import json
 import os
 from pathlib import Path
-import shlex
 import shutil
 import subprocess
-import sys
 
 WITHOUT_ASSEMBLY = ('no-asm',)
 WITH_ASSEMBLY = ('asm', 'no-asm')
@@ -44,17 +42,19 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
     generator_environment = os.environ.copy()
     # Configure writes the currently running perl (the one we found with meson and passed here) into the Makefiles, but only if PERL is not set.
     generator_environment.pop('PERL', None)
+    # reproducible builds: OpenSSL's release tarball timestamps VERSION.dat with the release commit
+    generator_environment.setdefault('SOURCE_DATE_EPOCH', str(int(Path('VERSION.dat').stat().st_mtime)))
     # Configure OpenSSL for this arch
     configure_command = [perl_program_path, 'Configure'] + COPTS + [arch]
     if asm == 'no-asm':
         configure_command.append(asm)
     elif asm == 'asm_avx2':
-        stubs_directory = Path(__file__).resolve().parent / 'avx2_stubs'
         if is_win:
+            stubs_directory = Path(__file__).resolve().parent / 'avx2_stubs'
             generator_environment['PATH'] = str(stubs_directory) + os.pathsep + generator_environment['PATH']
         else:
-            # OpenSSL records CC in the Makefile used by its perlasm scripts.
-            generator_environment['CC'] = shlex.join([sys.executable, str(stubs_directory / 'compiler.py')])
+            # OpenSSL records CC verbatim in crypto/buildinf.h and in Makefile for its perlasm scripts
+            generator_environment['CC'] = 'python3 avx2_stubs/compiler.py'
     subprocess.check_call(configure_command, env=generator_environment)
     
     # Convert configdata.pm to json, then load it in python
