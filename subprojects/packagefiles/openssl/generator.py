@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
+ASSEMBLY_ONLY = ('asm',)
 WITHOUT_ASSEMBLY = ('no-asm',)
 WITH_ASSEMBLY = ('asm', 'no-asm')
 WITH_AVX2_FALLBACK = ('asm', 'asm_avx2', 'no-asm')
@@ -30,6 +31,7 @@ ARCHITECTURES = {
     'solaris64-x86_64-gcc': WITH_AVX2_FALLBACK,
     'VC-WIN32': WITH_ASSEMBLY,
     'VC-WIN64-ARM': WITHOUT_ASSEMBLY,
+    'VC-WIN64-CLANGASM-ARM': ASSEMBLY_ONLY,
     'VC-WIN64A': WITH_AVX2_FALLBACK,
 }
 

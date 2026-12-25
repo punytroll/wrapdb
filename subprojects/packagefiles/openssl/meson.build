@@ -98,8 +98,41 @@ elif is_windows
       asm = 'no-asm'
     endif
   elif is_aarch64
+    # fallback without assembler
     arch_subdir = 'VC-WIN64-ARM'
     asm = 'no-asm'
+    if asm_opt.allowed()
+      foreach driver : ['clang-cl', 'clang']
+        arm64_assembler = find_program(
+          driver,
+          native: true,
+          required: false,
+        )
+        if arm64_assembler.found()
+          # check for aarch64 support
+          arm64_assembler_args = [
+            '--driver-mode=gcc',
+            '--target=arm64-pc-windows-msvc',
+          ]
+          targets = run_command(
+            arm64_assembler,
+            arm64_assembler_args,
+            '--print-targets',
+            check: false,
+          )
+          if targets.returncode() == 0 and targets.stdout().contains('aarch64 ')
+            arch_subdir = 'VC-WIN64-CLANGASM-ARM'
+            asm = 'asm'
+            break
+          endif
+        endif
+      endforeach
+      if asm_opt.enabled() and asm == 'no-asm'
+        error(
+          'Windows ARM64 assembly requires clang-cl or clang with AArch64 support.',
+        )
+      endif
+    endif
   endif
 endif
 
@@ -268,7 +301,31 @@ if is_windows
       other_sources += source
     endif
   endforeach
-  if meson.version().version_compare('>=1.3.2') and sources_for_preprocessing.length() > 0
+  if is_aarch64 and sources_for_preprocessing.length() > 0
+    # clang preprocesses and assembles in one step
+    foreach directory : libcrypto_includes
+      arm64_assembler_args += '-I@0@'.format(
+        meson.current_source_dir() / directory,
+      )
+    endforeach
+    assemble_generator = generator(
+      arm64_assembler,
+      output: '@BASENAME@.obj',
+      depfile: '@BASENAME@.d',
+      arguments: arm64_assembler_args + libcrypto_c_args + [
+        '-MMD',
+        '-MF',
+        '@DEPFILE@',
+        '-c',
+        '@INPUT@',
+        '-o',
+        '@OUTPUT@',
+      ],
+    )
+    libcrypto_sources = other_sources + assemble_generator.process(
+      sources_for_preprocessing,
+    )
+  elif meson.version().version_compare('>=1.3.2') and sources_for_preprocessing.length() > 0
     preprocessing_c_args = ['-D__ASSEMBLER__']
     if c_compiler.get_argument_syntax() == 'msvc'
       preprocessing_c_args += '/TC'
