@@ -3,7 +3,7 @@ project(
   'c',
   version: '3.5.10',
   license: 'Apache-2.0',
-  meson_version: '>=1.11.0',
+  meson_version: '>=0.64.0',
   default_options: ['warning_level=1'],
 )
 
@@ -83,7 +83,14 @@ elif is_sunos
 elif is_windows
   if is_x86 or is_x86_64
     arch_subdir = is_x86 ? 'VC-WIN32' : 'VC-WIN64A'
-    if not add_languages(
+    # Windows x86 assembly requires compiler.preprocess() with working compile_args support
+    if is_x86 and meson.version().version_compare('<1.3.2')
+      if asm_opt.enabled()
+        error('Windows x86 assembly requires Meson >= 1.3.2.')
+      else
+        asm = 'no-asm'
+      endif
+    elif not add_languages(
       'nasm',
       native: false,
       required: asm_opt,
@@ -185,7 +192,6 @@ if not fs_module.is_file(configuration_directory / 'meson.build')
     '--perl',
     perl_program.full_path(),
     check: true,
-    console: true,
   )
   summary('generated configuration', configuration_directory)
 else
@@ -262,7 +268,7 @@ if is_windows
       other_sources += source
     endif
   endforeach
-  if sources_for_preprocessing.length() > 0
+  if meson.version().version_compare('>=1.3.2') and sources_for_preprocessing.length() > 0
     preprocessing_c_args = ['-D__ASSEMBLER__']
     if c_compiler.get_argument_syntax() == 'msvc'
       preprocessing_c_args += '/TC'
@@ -271,7 +277,7 @@ if is_windows
       sources_for_preprocessing,
       output: '@BASENAME@.asm',
       compile_args: common_c_args + libcrypto_c_args + preprocessing_c_args,
-      include_directories: libcrypto_includes,
+      include_directories: include_directories(libcrypto_includes),
     )
   endif
 
