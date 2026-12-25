@@ -95,13 +95,17 @@ jobs:
           if section['patch_filename'] != patch.name or section['patch_hash'] != hashlib.sha256(patch.read_bytes()).hexdigest():
               raise SystemExit('Patch filename or SHA-256 mismatch')
 
-          profiles = runpy.run_path('subprojects/packagefiles/openssl/generator.py')['ARCHITECTURES']
-          root = section['directory'] + '/generated-config/archs/'
+          generator = runpy.run_path('subprojects/packagefiles/openssl/generator.py')
+          profiles = generator['ARCHITECTURES']
+          root = section['directory'] + '/' + generator['PREGENERATED_ROOT'] + '/archs/'
           expected = {f'{root}{arch}/{asm}/meson.build' for arch, modes in profiles.items() for asm in modes}
           with zipfile.ZipFile(patch) as archive:
               actual = {p for p in archive.namelist() if p.startswith(root) and p.endswith('/meson.build')}
               if actual != expected:
                   raise SystemExit(f'Missing: {sorted(expected - actual)}, unexpected: {sorted(actual - expected)}')
+              for profile in expected:
+                  if b'generated-config/' in archive.read(profile):
+                      raise SystemExit(f'Hard-coded configuration path in {profile}')
               if archive.testzip() is not None:
                   raise SystemExit('Corrupt ZIP entry')
           print(f'Verified {len(expected)} configurations in {patch.name}')

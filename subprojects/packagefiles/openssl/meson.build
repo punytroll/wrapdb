@@ -169,19 +169,35 @@ if asm == 'asm' and is_x86_64
   endif
 endif
 
+# Look for a pregenerated configuration profile first.
+local_configuration_root = 'generated-config'
+pregenerated_configuration_root = 'pregenerated-config'
+configuration_profile = 'archs' / arch_subdir / asm
+configuration_directory = pregenerated_configuration_root / configuration_profile
+fs_module = import('fs')
+pregenerated_configuration_found = fs_module.is_file(
+  configuration_directory / 'meson.build',
+)
+if not pregenerated_configuration_found
+  configuration_directory = local_configuration_root / configuration_profile
+endif
+
 summary(
   {
     'OS': host_machine.system(),
     'CPU family': host_machine.cpu_family(),
     'architecture': arch_subdir,
     'assembler': asm,
+    'configuration origin': pregenerated_configuration_found ? 'pre-generated' : 'locally generated',
+    'configuration directory': configuration_directory,
   },
 )
 
-# Make sure to generate configs in case they are not already
-configuration_directory = 'generated-config' / 'archs' / arch_subdir / asm
-fs_module = import('fs')
-if not fs_module.is_file(configuration_directory / 'meson.build')
+if not pregenerated_configuration_found and not fs_module.is_file(
+  configuration_directory / 'meson.build',
+)
+  # Neither a pregenerated configuration nor a locally generated configuration could be found.
+  # After checking a few more dependencies, we configure OpenSSL locally.
   perl_program = find_program(
     'perl',
     native: true,
@@ -210,12 +226,14 @@ if not fs_module.is_file(configuration_directory / 'meson.build')
     )
   endif
   message(
-    'Generating OpenSSL configuration for ' + arch_subdir + ' with ' + asm + ' ...',
+    'Locally generating OpenSSL configuration for ' + arch_subdir + ' with ' + asm + ' ...',
   )
   run_command(
     'generator.py',
     '--outdir',
     meson.current_source_dir(),
+    '--configuration-root',
+    local_configuration_root,
     '--arch',
     arch_subdir,
     '--asm',
@@ -226,9 +244,6 @@ if not fs_module.is_file(configuration_directory / 'meson.build')
     perl_program.full_path(),
     check: true,
   )
-  summary('generated configuration', configuration_directory)
-else
-  summary('pre-generated configuration', configuration_directory)
 endif
 
 subdir(configuration_directory)

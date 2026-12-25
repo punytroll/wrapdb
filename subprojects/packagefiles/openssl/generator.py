@@ -35,6 +35,8 @@ ARCHITECTURES = {
     'VC-WIN64A': WITH_AVX2_FALLBACK,
 }
 
+PREGENERATED_ROOT = 'pregenerated-config'
+
 COPTS = ['no-afalgeng', 'no-comp', 'no-module', 'no-uplink']
 
 def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
@@ -68,8 +70,7 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
     target = configdata('target')
     config = configdata('config')
 
-    rel_base_dir = Path('generated-config', 'archs', arch, asm)
-    configuration_output_directory = output_directory / rel_base_dir
+    configuration_output_directory = output_directory / 'archs' / arch / asm
 
     def _copy(filename):
         destination = Path(configuration_output_directory, filename)
@@ -99,25 +100,46 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
         if 'skip' in attributes:
             _copy(filename)
 
+    def quote_meson_string(value):
+        return repr(value)
+
+    def source_tree_path(path):
+        if is_win:
+            path = Path(path).as_posix()
+        return quote_meson_string(path)
+
+    def configuration_path(path):
+        return f'configuration_directory / {source_tree_path(path)}'
+
     class Target:
         def __init__(self, name):
             self.name = name
             self.includes = []
             defines = unified_info['defines'].get(name, []) + target['defines']
-            self.cargs = [f'-D{define}' for define in defines]
+            self.cargs = [
+                quote_meson_string(f'-D{define}')
+                for define in defines
+            ]
             self.link_args = []
             if name in ('libcrypto', 'libssl'):
-                self.cargs += (target.get('lib_cppflags') or '').split()
+                self.cargs += [
+                    quote_meson_string(flag)
+                    for flag in (target.get('lib_cppflags') or '').split()
+                ]
                 for source in (target, config):
-                    self.cargs += [f'-D{lib_define}' for lib_define in source.get('lib_defines') or []]
+                    self.cargs += [
+                        quote_meson_string(f'-D{lib_define}')
+                        for lib_define in source.get('lib_defines') or []
+                    ]
                 self.link_args = [
-                    flag for flag in (target.get('shared_ldflag') or '').split()
+                    quote_meson_string(flag)
+                    for flag in (target.get('shared_ldflag') or '').split()
                     if flag in ('-Wl,-Bsymbolic', '-Wl,-znodelete')
                 ]
             self.sources = set()
             self.winres = set()
-            self.windef = ''
-            self.ld_script = ''
+            self.windef = "''"
+            self.ld_script = "''"
             self._add_sources(name, set())
 
         # Recursively collect all source files. It does not build intermediary
@@ -146,7 +168,7 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
                 if is_win and target.lower().endswith('.ld'):
                     target = target[:-3] + '.def'
                 _generate(target)
-                self._add_target(Path(rel_base_dir, target).as_posix())
+                self._add_target(target, configuration_path)
                 return
 
             for d in unified_info['depends'].get(target, []):
@@ -160,21 +182,21 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
                 for src in sources:
                     self._add_sources(src, visited)
             else:
-                self._add_target(target)
+                self._add_target(target, source_tree_path)
 
-        def _add_target(self, target):
-            if any(target.endswith(i) for i in ('.c', '.s', '.S', '.asm')):
-                self.sources.add(target)
-            elif target.endswith('.rc') or target.endswith('.res'):
-                self.winres.add(target)
-            elif target.endswith('.ld'):
-                self.ld_script = target
-            elif target.endswith('.def'):
-                self.windef = target
-            elif target.endswith('.h'):
+        def _add_target(self, filename, format_path):
+            if filename.endswith(('.c', '.s', '.S', '.asm')):
+                self.sources.add(format_path(filename))
+            elif filename.endswith(('.rc', '.res')):
+                self.winres.add(format_path(filename))
+            elif filename.endswith('.ld'):
+                self.ld_script = format_path(filename)
+            elif filename.endswith('.def'):
+                self.windef = format_path(filename)
+            elif filename.endswith('.h'):
                 pass
             else:
-                raise Exception('Unexpected target type: ' + target)
+                raise Exception('Unexpected target type: ' + filename)
 
     libraries = []
     for lib in target.get('ex_libs', '').split():
@@ -185,22 +207,17 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
             lib = lib[2:]
         if lib.endswith('.lib'):
             lib = lib[:-4]
-        libraries.append(lib)
+        libraries.append(quote_meson_string(lib))
 
     soversion_suffix = ''
     if is_win:
         soversion_suffix = (target.get('multilib') or '') + (target.get('shlib_variant') or '')
 
-    def write_list(f, name, items):
+    def write_list(f, name, expressions):
         f.write(f'{name} = [\n')
-        for i in items:
-            f.write(f'  {i!r},\n')
+        for expression in expressions:
+            f.write(f'  {expression},\n')
         f.write(']\n')
-
-    def write_paths(f, name, items):
-        if is_win:
-            items = [Path(i).as_posix() for i in items]
-        write_list(f, name, items)
 
     # take the target name of the openssl cli from the OpenSSL build info, no matter what filesystem separator are used
     openssl_cli_target = next((name for name in unified_info['programs'] if name.replace('\\', '/') == 'apps/openssl'), None)
@@ -220,19 +237,20 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
         ]:
             t = Target(openssl_target)
             includes = []
-            for i in t.includes:
-                includes.append(i)
-                if Path(configuration_output_directory, i).exists():
-                    includes.append(Path(rel_base_dir, i).as_posix())
-            includes.append(Path(rel_base_dir, 'crypto').as_posix())
-            includes.append(Path(rel_base_dir, 'apps').as_posix())
-            write_paths(f, f'{meson_target}_sources', sorted(t.sources))
-            write_paths(f, f'{meson_target}_includes', includes)
+            for directory in t.includes:
+                includes.append(source_tree_path(directory))
+                if (configuration_output_directory / directory).exists():
+                    includes.append(configuration_path(directory))
+            includes.append(configuration_path('crypto'))
+            includes.append(configuration_path('apps'))
+
+            write_list(f, f'{meson_target}_sources', sorted(t.sources))
+            write_list(f, f'{meson_target}_includes', includes)
             write_list(f, f'{meson_target}_c_args', t.cargs)
-            write_paths(f, f'{meson_target}_winres', sorted(t.winres))
+            write_list(f, f'{meson_target}_winres', sorted(t.winres))
             write_list(f, f'{meson_target}_link_args', t.link_args)
-            f.write(f'{meson_target}_ld_script = {t.ld_script!r}\n')
-            f.write(f'{meson_target}_vs_module_defs = {t.windef!r}\n')
+            f.write(f'{meson_target}_ld_script = {t.ld_script}\n')
+            f.write(f'{meson_target}_vs_module_defs = {t.windef}\n')
 
     # cleanup and finalisation
     subprocess.check_call([make_program_path, 'distclean'])
@@ -248,6 +266,7 @@ def run():
     runs_on_win = os.name == 'nt'
     parser = argparse.ArgumentParser(description='OpenSSL arch generator.')
     parser.add_argument('--outdir', default=Path.cwd(), type=Path)
+    parser.add_argument('--configuration-root', default=PREGENERATED_ROOT, help='Configuration directory under --outdir.')
     parser.add_argument('--arch', choices=ARCHITECTURES)
     parser.add_argument('--asm', choices=('asm', 'asm_avx2', 'no-asm'))
     parser.add_argument('--make', default='nmake' if runs_on_win else 'make', type=executable)
@@ -272,7 +291,7 @@ def run():
         for asm in ARCHITECTURES[arch]:
             if args.asm is not None and asm != args.asm:
                 continue
-            gen_arch(args.outdir.resolve(), arch, asm, args.make, args.perl)
+            gen_arch(args.outdir.resolve() / args.configuration_root, arch, asm, args.make, args.perl)
 
     return 0
 
