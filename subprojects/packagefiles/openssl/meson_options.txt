@@ -11,3 +11,10 @@ option(
     value: false,
     description: 'Enable openssl_cli build and install',
 )
+
+option(
+    'use_pregenerated_configuration',
+    type: 'boolean',
+    value: true,
+    description: 'Use a pre-generated OpenSSL configuration when available. Otherwise reuse or generate a local profile.',
+)
