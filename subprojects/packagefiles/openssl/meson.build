@@ -13,7 +13,7 @@ common_dependencies = [
   # all generated OpenSSL configurations have thread support enabled
   dependency('threads'),
 ]
-defines = []
+common_defines = []
 common_c_args = []
 
 is_bsd = host_machine.system() in ['dragonfly', 'freebsd', 'netbsd', 'openbsd']
@@ -170,17 +170,24 @@ if asm == 'asm' and is_x86_64
 endif
 
 # Prefer a packaged profile when permitted and available.
-local_configuration_root = 'generated-config'
 pregenerated_configuration_root = 'pregenerated-config'
-configuration_profile = 'archs' / arch_subdir / asm
-configuration_directory = pregenerated_configuration_root / configuration_profile
+configuration_profile = arch_subdir / asm
+configuration_directory = pregenerated_configuration_root / 'archs' / configuration_profile
 fs_module = import('fs')
 use_pregenerated_configuration = (
   get_option('use_pregenerated_configuration')
   and fs_module.is_file(configuration_directory / 'meson.build')
 )
+generate_local_configuration = false
 if not use_pregenerated_configuration
-  configuration_directory = local_configuration_root / configuration_profile
+  configuration_directory = 'local-config'
+  profile_file = configuration_directory / 'profile'
+  # (re)generate the local configuration if it is missing or the wrong profile
+  generate_local_configuration = (
+    not fs_module.is_file(configuration_directory / 'meson.build')
+    or not fs_module.is_file(profile_file)
+    or fs_module.read(profile_file).strip() != configuration_profile
+  )
 endif
 
 summary(
@@ -194,7 +201,7 @@ summary(
   },
 )
 
-if not fs_module.is_file(configuration_directory / 'meson.build')
+if generate_local_configuration
   # Generate the selected local profile only when it is missing.
   perl_program = find_program(
     'perl',
@@ -228,14 +235,10 @@ if not fs_module.is_file(configuration_directory / 'meson.build')
   )
   run_command(
     'generator.py',
-    '--outdir',
+    '--root-directory',
     meson.current_source_dir(),
-    '--configuration-root',
-    local_configuration_root,
-    '--arch',
-    arch_subdir,
-    '--asm',
-    asm,
+    '--profile',
+    configuration_profile,
     '--make',
     make_program.full_path(),
     '--perl',
@@ -250,7 +253,7 @@ openssl_soversion = meson.project_version().split('.')[0] + openssl_soversion_su
 
 # OS-specific build options
 if is_windows
-  defines += [
+  common_defines += [
     ## default of Win. See INSTALL in openssl repo.
     'OPENSSLDIR="C:\\Program Files\\Common Files\\SSL"',
     'ENGINESDIR="NUL"',
@@ -262,14 +265,14 @@ if is_windows
     common_c_args += ['-wd4090']
   endif
 elif is_darwin
-  defines += [
+  common_defines += [
     'OPENSSLDIR="/System/Library/OpenSSL/"',
     'ENGINESDIR="/dev/null"',
     'MODULESDIR="/dev/null"',
   ]
   common_c_args += ['-Wno-missing-field-initializers']
 elif is_sunos
-  defines += [
+  common_defines += [
     'OPENSSLDIR="/etc/ssl"',
     'ENGINESDIR="/dev/null"',
     'MODULESDIR="/dev/null"',
@@ -277,7 +280,7 @@ elif is_sunos
   ]
 else
   # Linux and others
-  defines += [
+  common_defines += [
     'OPENSSLDIR="/etc/ssl"',
     'ENGINESDIR="/dev/null"',
     'MODULESDIR="/dev/null"',
@@ -294,8 +297,8 @@ foreach library : openssl_libraries
   ]
 endforeach
 
-foreach define : defines
-  common_c_args += ['-D' + define]
+foreach common_define : common_defines
+  common_c_args += ['-D' + common_define]
 endforeach
 
 libcrypto_link_depends = []

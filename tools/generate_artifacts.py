@@ -36,7 +36,7 @@ def generate_artifacts(name: str, ci: CIConfig, output_directory: Path, include_
     generator = (working_directory / 'generator.py').resolve()
     destination_directory = (output_directory / patch_directory).resolve()
     destination_directory.mkdir(parents=True, exist_ok=True)
-    subprocess.check_call([sys.executable, generator, '--outdir', destination_directory], cwd=working_directory, env=environment)
+    subprocess.check_call([sys.executable, generator, '--root-directory', destination_directory], cwd=working_directory, env=environment)
 
     # the runners share directories, but their output files must be disjoint
     if incoming_directory is not None:

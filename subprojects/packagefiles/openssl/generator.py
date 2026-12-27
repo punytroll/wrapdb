@@ -36,23 +36,25 @@ ARCHITECTURES = {
 }
 
 PREGENERATED_ROOT = 'pregenerated-config'
+LOCAL_ROOT = 'local-config'
 
 COPTS = ['no-afalgeng', 'no-comp', 'no-module', 'no-uplink']
 
-def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
-    # Windows arch is special in some ways
-    is_win = arch.startswith('VC-WIN')
+def generate_profile_configuration(configuration_output_directory, profile, make_program_path, perl_program_path):
+    architecture, assembler_mode = profile.split('/')
+    # Windows is special in some ways
+    is_win = architecture.startswith('VC-WIN')
 
     generator_environment = os.environ.copy()
     # Configure writes the currently running perl (the one we found with meson and passed here) into the Makefiles, but only if PERL is not set.
     generator_environment.pop('PERL', None)
     # reproducible builds: OpenSSL's release tarball timestamps VERSION.dat with the release commit
     generator_environment.setdefault('SOURCE_DATE_EPOCH', str(int(Path('VERSION.dat').stat().st_mtime)))
-    # Configure OpenSSL for this arch
-    configure_command = [perl_program_path, 'Configure'] + COPTS + [arch]
-    if asm == 'no-asm':
-        configure_command.append(asm)
-    elif asm == 'asm_avx2':
+    # configure OpenSSL
+    configure_command = [perl_program_path, 'Configure'] + COPTS + [architecture]
+    if assembler_mode == 'no-asm':
+        configure_command.append(assembler_mode)
+    elif assembler_mode == 'asm_avx2':
         if is_win:
             stubs_directory = Path(__file__).resolve().parent / 'avx2_stubs'
             generator_environment['PATH'] = str(stubs_directory) + os.pathsep + generator_environment['PATH']
@@ -69,8 +71,6 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
     unified_info = configdata('unified_info')
     target = configdata('target')
     config = configdata('config')
-
-    configuration_output_directory = output_directory / 'archs' / arch / asm
 
     def _copy(filename):
         destination = Path(configuration_output_directory, filename)
@@ -226,8 +226,7 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
 
     configuration_output_directory.mkdir(parents=True, exist_ok=True)
     meson_build_file = configuration_output_directory / 'meson.build'
-    temporary_meson_build_file = configuration_output_directory / 'meson.build.tmp'
-    with temporary_meson_build_file.open('w', encoding='utf-8') as f:
+    with meson_build_file.open('w', encoding='utf-8') as f:
         write_list(f, 'openssl_libraries', libraries)
         f.write(f'openssl_soversion_suffix = {soversion_suffix!r}\n')
         for openssl_target, meson_target in [
@@ -252,9 +251,8 @@ def gen_arch(output_directory, arch, asm, make_program_path, perl_program_path):
             f.write(f'{meson_target}_ld_script = {t.ld_script}\n')
             f.write(f'{meson_target}_vs_module_defs = {t.windef}\n')
 
-    # cleanup and finalisation
+    # cleanup OpenSSL source tree
     subprocess.check_call([make_program_path, 'distclean'])
-    temporary_meson_build_file.replace(meson_build_file)
 
 def executable(path: str) -> str:
     executable_path = shutil.which(path)
@@ -264,34 +262,32 @@ def executable(path: str) -> str:
 
 def run():
     runs_on_win = os.name == 'nt'
-    parser = argparse.ArgumentParser(description='OpenSSL arch generator.')
-    parser.add_argument('--outdir', default=Path.cwd(), type=Path)
-    parser.add_argument('--configuration-root', default=PREGENERATED_ROOT, help='Configuration directory under --outdir.')
-    parser.add_argument('--arch', choices=ARCHITECTURES)
-    parser.add_argument('--asm', choices=('asm', 'asm_avx2', 'no-asm'))
+    profiles = [
+        f'{architecture}/{assembler_mode}'
+        for architecture, assembler_modes in ARCHITECTURES.items()
+        for assembler_mode in assembler_modes
+    ]
+    parser = argparse.ArgumentParser(description='OpenSSL configuration generator.')
+    parser.add_argument('--root-directory', default=Path.cwd(), type=Path)
+    parser.add_argument('--profile', choices=profiles, metavar='ARCHITECTURE/ASSEMBLER_MODE', help=f'Generate one configuration profile in {LOCAL_ROOT}.')
     parser.add_argument('--make', default='nmake' if runs_on_win else 'make', type=executable)
     parser.add_argument('--perl', default='perl', type=executable)
     args = parser.parse_args()
 
-    # Generate for all architectures with all assembler profiles, unless specific arch/asm is specified.
-    # Windows is special, because it must only be generated, if we are actually running on Windows.
-    if args.arch is not None:
-        gen_archs = [args.arch]
+    root_directory = args.root_directory.resolve()
+    if args.profile is not None:
+        configuration_directory = root_directory / LOCAL_ROOT
+        # the generator owns local-config, so it is free to remove all files
+        if configuration_directory.exists():
+            shutil.rmtree(configuration_directory)
+        generate_profile_configuration(configuration_directory, args.profile, args.make, args.perl)
+        # write the profile identifier for meson to find
+        (configuration_directory / 'profile').write_text(args.profile + '\n', encoding='utf-8')
     else:
-        gen_archs = [
-            arch for arch in ARCHITECTURES
-            if arch.startswith('VC-WIN') == runs_on_win
-        ]
-
-    if args.arch is not None and args.asm is not None:
-        if args.asm not in ARCHITECTURES[args.arch]:
-            parser.error(f'ASM {args.asm} not supported for arch {args.arch}.')
-
-    for arch in gen_archs:
-        for asm in ARCHITECTURES[arch]:
-            if args.asm is not None and asm != args.asm:
+        for profile in profiles:
+            if profile.startswith('VC-WIN') != runs_on_win:
                 continue
-            gen_arch(args.outdir.resolve() / args.configuration_root, arch, asm, args.make, args.perl)
+            generate_profile_configuration(root_directory / PREGENERATED_ROOT / 'archs' / profile, profile, args.make, args.perl)
 
     return 0
 
