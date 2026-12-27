@@ -34,73 +34,73 @@ is_loongarch64 = host_machine.cpu_family() == 'loongarch64'
 
 asm_opt = get_option('asm')
 if asm_opt.disabled()
-  asm = 'no-asm'
+  assembler_mode = 'no-asm'
 else
-  asm = 'asm'
+  assembler_mode = 'asm'
 endif
-arch_subdir = ''
+architecture = ''
 
 if is_bsd
   if is_x86
-    arch_subdir = 'BSD-x86'
+    architecture = 'BSD-x86'
   elif is_x86_64
-    arch_subdir = 'BSD-x86_64'
+    architecture = 'BSD-x86_64'
   endif
 elif is_darwin
   if is_x86
-    arch_subdir = 'darwin-i386-cc'
+    architecture = 'darwin-i386-cc'
   elif is_aarch64
-    arch_subdir = 'darwin64-arm64-cc'
+    architecture = 'darwin64-arm64-cc'
   elif is_x86_64
-    arch_subdir = 'darwin64-x86_64-cc'
+    architecture = 'darwin64-x86_64-cc'
   endif
 elif is_linux
   if is_aarch64
-    arch_subdir = 'linux-aarch64'
+    architecture = 'linux-aarch64'
   elif is_arm
-    arch_subdir = 'linux-armv4'
+    architecture = 'linux-armv4'
   elif is_ppc64
-    arch_subdir = 'linux-ppc64le'
+    architecture = 'linux-ppc64le'
   elif is_x86_64
-    arch_subdir = 'linux-x86_64'
+    architecture = 'linux-x86_64'
   elif is_x86
-    arch_subdir = 'linux-x86-latomic'
+    architecture = 'linux-x86-latomic'
   elif is_loongarch64
-    arch_subdir = 'linux64-loongarch64'
+    architecture = 'linux64-loongarch64'
   elif is_mips64
-    arch_subdir = 'linux64-mips64'
+    architecture = 'linux64-mips64'
   elif is_riscv64
-    arch_subdir = 'linux64-riscv64'
+    architecture = 'linux64-riscv64'
   elif is_s390x
-    arch_subdir = 'linux64-s390x'
+    architecture = 'linux64-s390x'
   endif
 elif is_sunos
   if is_x86
-    arch_subdir = 'solaris-x86-gcc'
+    architecture = 'solaris-x86-gcc'
   elif is_x86_64
-    arch_subdir = 'solaris64-x86_64-gcc'
+    architecture = 'solaris64-x86_64-gcc'
   endif
 elif is_windows
   if is_x86 or is_x86_64
-    arch_subdir = is_x86 ? 'VC-WIN32' : 'VC-WIN64A'
+    architecture = is_x86 ? 'VC-WIN32' : 'VC-WIN64A'
     # Windows x86 assembly requires compiler.preprocess() with working compile_args support
     if is_x86 and meson.version().version_compare('<1.3.2')
       if asm_opt.enabled()
         error('Windows x86 assembly requires Meson >= 1.3.2.')
       else
-        asm = 'no-asm'
+        assembler_mode = 'no-asm'
       endif
     elif not add_languages(
       'nasm',
       native: false,
       required: asm_opt,
     )
-      asm = 'no-asm'
+      assembler_mode = 'no-asm'
     endif
   elif is_aarch64
     # fallback without assembler
-    arch_subdir = 'VC-WIN64-ARM'
-    asm = 'no-asm'
+    architecture = 'VC-WIN64-ARM'
+    assembler_mode = 'no-asm'
     if asm_opt.allowed()
       foreach driver : ['clang-cl', 'clang']
         arm64_assembler = find_program(
@@ -121,13 +121,13 @@ elif is_windows
             check: false,
           )
           if targets.returncode() == 0 and targets.stdout().contains('aarch64 ')
-            arch_subdir = 'VC-WIN64-CLANGASM-ARM'
-            asm = 'asm'
+            architecture = 'VC-WIN64-CLANGASM-ARM'
+            assembler_mode = 'asm'
             break
           endif
         endif
       endforeach
-      if asm_opt.enabled() and asm == 'no-asm'
+      if asm_opt.enabled() and assembler_mode == 'no-asm'
         error(
           'Windows ARM64 assembly requires clang-cl or clang with AArch64 support.',
         )
@@ -137,21 +137,21 @@ elif is_windows
 endif
 
 # do we have a pre-generated sub directory for the CPU/OS combination
-if arch_subdir == ''
+if architecture == ''
   error(
     'Unsupported CPU/OS combo: ' + host_machine.cpu_family() + ' / ' + host_machine.system(),
   )
 endif
 
 # do we have assembler support, if requested
-if asm_opt.enabled() and asm == 'no-asm'
+if asm_opt.enabled() and assembler_mode == 'no-asm'
   error(
     'Assembler unsupported on CPU/OS combo: ' + host_machine.cpu_family() + ' / ' + host_machine.system(),
   )
 endif
 
 # probe the assembler for AVX-IFMA support
-if asm == 'asm' and is_x86_64
+if assembler_mode == 'asm' and is_x86_64
   if is_windows
     nasm_compiler = meson.get_compiler('nasm')
     supports_avx_ifma = nasm_compiler.compiles(
@@ -165,13 +165,13 @@ if asm == 'asm' and is_x86_64
     )
   endif
   if supports_avx_ifma == false
-    asm = 'asm_avx2'
+    assembler_mode = 'asm_avx2'
   endif
 endif
 
 # Prefer a packaged profile when permitted and available.
 pregenerated_configuration_root = 'pregenerated-config'
-configuration_profile = arch_subdir / asm
+configuration_profile = architecture / assembler_mode
 configuration_directory = pregenerated_configuration_root / 'archs' / configuration_profile
 fs_module = import('fs')
 use_pregenerated_configuration = (
@@ -194,8 +194,8 @@ summary(
   {
     'OS': host_machine.system(),
     'CPU family': host_machine.cpu_family(),
-    'architecture': arch_subdir,
-    'assembler': asm,
+    'architecture': architecture,
+    'assembler mode': assembler_mode,
     'configuration origin': use_pregenerated_configuration ? 'pre-generated' : 'locally generated',
     'configuration directory': configuration_directory,
   },
@@ -231,7 +231,7 @@ if generate_local_configuration
     )
   endif
   message(
-    'Locally generating OpenSSL configuration for ' + arch_subdir + ' with ' + asm + ' ...',
+    'Locally generating OpenSSL configuration for ' + architecture + ' with ' + assembler_mode + ' ...',
   )
   run_command(
     'generator.py',
