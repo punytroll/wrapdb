@@ -41,6 +41,8 @@ LOCAL_ROOT = 'local-config'
 COPTS = ['no-afalgeng', 'no-comp', 'no-module', 'no-uplink']
 
 def generate_profile_configuration(configuration_output_directory, profile, make_program_path, perl_program_path):
+    configuration_output_directory.mkdir(parents=True, exist_ok=True)
+
     architecture, assembler_mode = profile.split('/')
     # Windows is special in some ways
     is_win = architecture.startswith('VC-WIN')
@@ -68,53 +70,55 @@ def generate_profile_configuration(configuration_output_directory, profile, make
         code = f'print encode_json(\\%{varname});'
         stdout = subprocess.check_output([perl_program_path, '-MJSON::PP', '-I.', '-Mconfigdata', '-e', code])
         return json.loads(stdout)
-    unified_info = configdata('unified_info')
-    target = configdata('target')
-    config = configdata('config')
-
-    # Collect common dependencies and generated sources across all targets.
-    files_to_generate = set()
-    for filename in unified_info['depends']['']:
-        # skip OpenSSL's CMake, pkg-config and test configuration files
-        if filename.endswith(('.cmake', '.pc', '.cnf')):
-            continue
-        if filename in unified_info['generate']:
-            files_to_generate.add(filename)
+    unified_info_section = configdata('unified_info')
+    target_section = configdata('target')
+    config_section = configdata('config')
 
     def quote(value):
         return f'\'{value}\''
 
+    def to_posix_path(path):
+        return Path(path).as_posix()
+
     def source_tree_path(path):
-        if is_win:
-            path = Path(path).as_posix()
-        return quote(path)
+        return quote(to_posix_path(path))
 
     def configuration_path(path):
-        if is_win:
-            path = Path(path).as_posix()
-        return f'configuration_directory / {quote(path)}'
+        return f'configuration_directory / {quote(to_posix_path(path))}'
 
     class Target:
         def __init__(self, name):
             self.name = name
-            self.includes = []
-            defines = unified_info['defines'].get(name, []) + target['defines']
+            self._includes = []
+            defines = unified_info_section['defines'].get(name, []) + target_section['defines']
             self.cargs = [quote(f'-D{define}') for define in defines]
             self.link_args = []
             if name in ('libcrypto', 'libssl'):
-                self.cargs += [quote(flag) for flag in (target.get('lib_cppflags') or '').split()]
-                for source in (target, config):
-                    self.cargs += [quote(f'-D{lib_define}') for lib_define in source.get('lib_defines') or []]
+                self.cargs += [quote(flag) for flag in (target_section.get('lib_cppflags') or '').split()]
+                for section in (target_section, config_section):
+                    self.cargs += [quote(f'-D{lib_define}') for lib_define in section.get('lib_defines') or []]
                 self.link_args = [
                     quote(flag)
-                    for flag in (target.get('shared_ldflag') or '').split()
+                    for flag in (target_section.get('shared_ldflag') or '').split()
                     if flag in ('-Wl,-Bsymbolic', '-Wl,-znodelete')
                 ]
             self.sources = set()
+            self.files_to_generate = set()
             self.winres = set()
             self.windef = "''"
             self.ld_script = "''"
             self._add_sources(name, set())
+
+        @property
+        def include_directories(self):
+            result = []
+            for directory in self._includes:
+                result.append(source_tree_path(directory))
+                if (configuration_output_directory / directory).exists():
+                    result.append(configuration_path(directory))
+            result.append(configuration_path('crypto'))
+            result.append(configuration_path('apps'))
+            return result
 
         # Recursively collect all source files. It does not build intermediary
         # static libraries.
@@ -127,11 +131,11 @@ def generate_profile_configuration(configuration_output_directory, profile, make
             if '.' not in target and target != self.name:
                 return
 
-            for directory in unified_info['includes'].get(target, []):
-                if directory not in self.includes:
-                    self.includes.append(directory)
+            for directory in unified_info_section['includes'].get(target, []):
+                if directory not in self._includes:
+                    self._includes.append(directory)
 
-            if target in unified_info['generate']:
+            if target in unified_info_section['generate']:
                 # On Windows configdata.pm seems to be using unix filenames
                 # which don't match nmake target name.
                 # Only rewrite real lower case 's' assembler files to asm.
@@ -141,16 +145,16 @@ def generate_profile_configuration(configuration_output_directory, profile, make
                     target = target[:-2] + '.asm'
                 if is_win and target.lower().endswith('.ld'):
                     target = target[:-3] + '.def'
-                files_to_generate.add(target)
+                self.files_to_generate.add(target)
                 self._add_target(target, configuration_path)
                 return
 
-            for d in unified_info['depends'].get(target, []):
+            for d in unified_info_section['depends'].get(target, []):
                 self._add_sources(d, visited)
 
             sources = (
-                unified_info['sources'].get(target, [])
-                + unified_info['shared_sources'].get(target, [])
+                unified_info_section['sources'].get(target, [])
+                + unified_info_section['shared_sources'].get(target, [])
             )
             if sources:
                 for src in sources:
@@ -172,29 +176,8 @@ def generate_profile_configuration(configuration_output_directory, profile, make
             else:
                 raise Exception('Unexpected target type: ' + filename)
 
-    libraries = []
-    for lib in target.get('ex_libs', '').split():
-        # threading is handled by meson's dependency('threads')
-        if not lib or lib == '-pthread':
-            continue
-        if lib.startswith('-l'):
-            lib = lib[2:]
-        if lib.endswith('.lib'):
-            lib = lib[:-4]
-        libraries.append(quote(lib))
-
-    soversion_suffix = ''
-    if is_win:
-        soversion_suffix = (target.get('multilib') or '') + (target.get('shlib_variant') or '')
-
-    def write_list(f, name, expressions):
-        f.write(f'{name} = [\n')
-        for expression in expressions:
-            f.write(f'  {expression},\n')
-        f.write(']\n')
-
     # take the target name of the openssl cli from the OpenSSL build info, no matter what filesystem separator are used
-    openssl_cli_target = next((name for name in unified_info['programs'] if name.replace('\\', '/') == 'apps/openssl'), None)
+    openssl_cli_target = next((name for name in unified_info_section['programs'] if name.replace('\\', '/') == 'apps/openssl'), None)
     if openssl_cli_target is None:
         raise SystemExit('OpenSSL CLI target not found in configuration.')
 
@@ -203,6 +186,19 @@ def generate_profile_configuration(configuration_output_directory, profile, make
         'libssl': Target('libssl'),
         'openssl': Target(openssl_cli_target),
     }
+
+    # Collect common generated dependencies.
+    files_to_generate = set()
+    for filename in unified_info_section['depends']['']:
+        # skip OpenSSL's CMake, pkg-config and test configuration files
+        if filename.endswith(('.cmake', '.pc', '.cnf')):
+            continue
+        if filename in unified_info_section['generate']:
+            files_to_generate.add(filename)
+
+    # Collect target-specific generated dependencies.
+    for target in targets.values():
+        files_to_generate.update(target.files_to_generate)
 
     def _copy(filename):
         destination = Path(configuration_output_directory, filename)
@@ -216,26 +212,38 @@ def generate_profile_configuration(configuration_output_directory, profile, make
         _copy(filename)
 
     # copy additional files generated during configuration to output
-    for filename, attributes in unified_info['attributes']['generate'].items():
+    for filename, attributes in unified_info_section['attributes']['generate'].items():
         if 'skip' in attributes:
             _copy(filename)
 
-    configuration_output_directory.mkdir(parents=True, exist_ok=True)
+    libraries = []
+    for lib in target_section.get('ex_libs', '').split():
+        # threading is handled by meson's dependency('threads')
+        if not lib or lib == '-pthread':
+            continue
+        if lib.startswith('-l'):
+            lib = lib[2:]
+        if lib.endswith('.lib'):
+            lib = lib[:-4]
+        libraries.append(quote(lib))
+
+    soversion_suffix = ''
+    if is_win:
+        soversion_suffix = (target_section.get('multilib') or '') + (target_section.get('shlib_variant') or '')
+
+    def write_list(f, name, expressions):
+        f.write(f'{name} = [\n')
+        for expression in expressions:
+            f.write(f'  {expression},\n')
+        f.write(']\n')
+
     meson_build_file = configuration_output_directory / 'meson.build'
     with meson_build_file.open('w', encoding='utf-8') as f:
         write_list(f, 'openssl_libraries', libraries)
         f.write(f'openssl_soversion_suffix = {soversion_suffix!r}\n')
         for meson_target_name, target in targets.items():
-            includes = []
-            for directory in target.includes:
-                includes.append(source_tree_path(directory))
-                if (configuration_output_directory / directory).exists():
-                    includes.append(configuration_path(directory))
-            includes.append(configuration_path('crypto'))
-            includes.append(configuration_path('apps'))
-
             write_list(f, f'{meson_target_name}_sources', sorted(target.sources))
-            write_list(f, f'{meson_target_name}_includes', includes)
+            write_list(f, f'{meson_target_name}_include_directories', target.include_directories)
             write_list(f, f'{meson_target_name}_c_args', target.cargs)
             write_list(f, f'{meson_target_name}_winres', sorted(target.winres))
             write_list(f, f'{meson_target_name}_link_args', target.link_args)

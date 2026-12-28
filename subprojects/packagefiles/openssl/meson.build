@@ -319,7 +319,7 @@ if is_windows
   endforeach
   if is_aarch64 and sources_for_preprocessing.length() > 0
     # clang preprocesses and assembles in one step
-    foreach directory : libcrypto_includes
+    foreach directory : libcrypto_include_directories
       arm64_assembler_args += '-I@0@'.format(
         meson.current_source_dir() / directory,
       )
@@ -350,7 +350,7 @@ if is_windows
       sources_for_preprocessing,
       output: '@BASENAME@.asm',
       compile_args: common_c_args + libcrypto_c_args + preprocessing_c_args,
-      include_directories: include_directories(libcrypto_includes),
+      include_directories: include_directories(libcrypto_include_directories),
     )
   endif
 
@@ -409,7 +409,7 @@ libcrypto_lib = library(
   'crypto',
   dependencies: common_dependencies,
   sources: libcrypto_sources,
-  include_directories: libcrypto_includes,
+  include_directories: libcrypto_include_directories,
   c_args: [common_c_args, libcrypto_c_args],
   link_args: libcrypto_link_args,
   link_depends: libcrypto_link_depends,
@@ -430,7 +430,7 @@ libssl_lib = library(
   'ssl',
   dependencies: common_dependencies + [libcrypto_dep],
   sources: libssl_sources,
-  include_directories: libssl_includes,
+  include_directories: libssl_include_directories,
   c_args: [common_c_args, libssl_c_args],
   link_args: libssl_link_args,
   link_depends: libssl_link_depends,
@@ -458,7 +458,7 @@ openssl_cli = executable(
   build_by_default: cli_opt,
   dependencies: common_dependencies + [openssl_dep],
   sources: openssl_sources,
-  include_directories: openssl_includes,
+  include_directories: openssl_include_directories,
   c_args: [common_c_args, openssl_c_args],
   install: cli_opt,
 )
