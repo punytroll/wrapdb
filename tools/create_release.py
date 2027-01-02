@@ -15,7 +15,6 @@
 # limitations under the License.
 
 from __future__ import annotations
-import io
 import sys
 import shutil
 import hashlib
@@ -23,10 +22,9 @@ import requests
 import tempfile
 import typing as T
 import subprocess
-import json
 
 from pathlib import Path
-from utils import CIConfig, Releases, is_ci, is_debianlike, read_wrap, write_wrap
+from utils import Releases, is_ci, read_wrap, write_wrap
 
 class CreateRelease:
     def __init__(self, repo: T.Optional[str], token: T.Optional[str], tag: str):
@@ -63,25 +61,8 @@ class CreateRelease:
         srcdir = Path('subprojects', 'packagefiles', patch_directory)
         destdir = Path(self.tempdir, directory)
 
-        generator = Path(srcdir, 'generator.sh')
-        if generator.exists():
-            try:
-                ci = CIConfig.load()
-            except json.decoder.JSONDecodeError as ex:
-                raise RuntimeError(f'CI config is malformed') from ex
-
-            debian_packages = ci.get(self.name, {}).get('debian_packages', [])
-            if debian_packages and is_debianlike():
-                if is_ci():
-                    subprocess.check_call(['sudo', 'apt-get', 'update'])
-                    subprocess.check_call(['sudo', 'apt-get', '-y', 'install'] + debian_packages)
-                else:
-                    s = ', '.join(debian_packages)
-                    print(f'The following packages could be required: {s}')
-
-            subprocess.check_call([generator])
-
         shutil.copytree(srcdir, destdir)
+
         # If no specific license is specified, copy wrapdb's
         license_file = destdir / 'LICENSE.build'
         if not license_file.exists():
@@ -203,13 +184,8 @@ def generate_site(releases: Releases) -> None:
 
 def run(repo: T.Optional[str], token: T.Optional[str]) -> None:
     releases = Releases.load()
-    stdout = subprocess.check_output(['git', 'tag'])
-    tags = [t.strip() for t in stdout.decode().splitlines()]
-    for name, info in releases.items():
-        versions = info['versions']
-        latest_tag = f'{name}_{versions[0]}'
-        if latest_tag not in tags:
-            CreateRelease(repo, token, latest_tag)
+    for _, latest_tag in releases.unreleased():
+        CreateRelease(repo, token, latest_tag)
     generate_site(releases)
 
 if __name__ == '__main__':

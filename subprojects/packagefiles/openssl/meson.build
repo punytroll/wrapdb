@@ -3,71 +3,9 @@ project(
   'c',
   version: '3.5.10',
   license: 'Apache-2.0',
-  meson_version: '>= 0.56',
+  meson_version: '>=0.64.0',
   default_options: ['warning_level=1'],
 )
-
-# Make sure to generate configs in case they are not already
-fs = import('fs')
-if not fs.exists('generated-config')
-  message('Generating OpenSSL configs...')
-
-  if host_machine.system() != 'linux'
-    error('Generator only works on Linux, other platforms are not supported')
-  endif
-
-  bash = find_program('bash')
-  run_command(
-    bash,
-    'generator.sh',
-    check: true,
-    env: ['OPENSSL_VERSION=' + meson.project_version()],
-  )
-endif
-
-include_directories = [
-  'include',
-  'crypto',
-  'crypto/modes',
-  'crypto/ec/curve448',
-  'crypto/ec/curve448/arch_32',
-  'providers/common/include',
-  'providers/fips/include',
-  'providers/implementations/include',
-]
-
-compiler = meson.get_compiler('c')
-
-dependencies = [
-  # TODO: Make this optionally added once we have threading configurable via options
-  dependency('threads'),
-]
-defines = [
-  # Compile out hardware engines. Most are stubs that dynamically load
-  # the real driver but that poses a security liability when an attacker
-  # is able to create a malicious DLL in one of the default search paths.
-  'OPENSSL_NO_HW',
-  # The legacy provider is built into libcrypto, so it must not define its
-  # own copies of the ERR functions.
-  'STATIC_LEGACY',
-]
-c_args = []
-
-asm_opt = get_option('asm')
-
-if asm_opt.disabled()
-  gas_or_nasm = false
-else
-  gas = find_program(
-    'as',
-    required: false,
-  )
-  nasm = find_program(
-    'nasm',
-    required: false,
-  )
-  gas_or_nasm = gas.found() or nasm.found()
-endif
 
 is_bsd = host_machine.system() in ['dragonfly', 'freebsd', 'netbsd', 'openbsd']
 is_darwin = host_machine.system() == 'darwin'
@@ -82,336 +20,400 @@ is_mips64 = host_machine.cpu_family() == 'mips64'
 is_s390x = host_machine.cpu_family() == 's390x'
 is_arm = host_machine.cpu_family() == 'arm'
 is_ppc64 = host_machine.cpu_family() == 'ppc64'
-is_riskv64 = host_machine.cpu_family() == 'riscv64'
+is_riscv64 = host_machine.cpu_family() == 'riscv64'
 is_loongarch64 = host_machine.cpu_family() == 'loongarch64'
 
-if gas_or_nasm
-  asm = 'asm'
+asm_opt = get_option('asm')
+assembler_mode = asm_opt.allowed() ? 'asm' : 'no-asm'
+architecture = ''
 
-  if is_bsd
-    if is_x86
-      arch_subdir = 'BSD-x86'
-    elif is_x86_64
-      arch_subdir = 'BSD-x86_64'
-    else
-      asm = 'no-asm'
-    endif
-  elif is_darwin
-    if is_aarch64
-      arch_subdir = 'darwin64-arm64-cc'
-    elif is_x86_64
-      arch_subdir = 'darwin64-x86_64-cc'
-    elif is_x86
-      arch_subdir = 'darwin-i386-cc'
-    else
-      asm = 'no-asm'
-    endif
-  elif is_linux
-    if is_mips64
-      arch_subdir = 'linux64-mips64'
-    elif is_s390x
-      arch_subdir = 'linux64-s390x'
-    elif is_aarch64
-      arch_subdir = 'linux-aarch64'
-    elif is_arm
-      arch_subdir = 'linux-armv4'
-    elif is_ppc64
-      arch_subdir = 'linux-ppc64le'
-    elif is_x86
-      arch_subdir = 'linux-elf'
-      dependencies += [
-        compiler.find_library(
-          'atomic',
-          static: get_option('default_library') == 'static',
-        ),
-      ]
-    elif is_x86_64
-      arch_subdir = 'linux-x86_64'
-    else
-      asm = 'no-asm'
-    endif
-  elif is_sunos
-    if is_x86_64
-      arch_subdir = 'solaris64-x86_64-gcc'
-    elif is_x86
-      arch_subdir = 'solaris-x86-gcc'
-    else
-      asm = 'no-asm'
-    endif
-  elif is_windows
-    if is_x86
-      warning('x86 + windows combo does not support ASM yet, please contribute')
-      asm = 'no-asm'
-      # TODO: Port this for Windows and uncomment
-      # arch_subdir = 'VC-WIN32'
-      # asm = 'asm'
-      #'rules': [
-      #  {
-      #    'rule_name': 'Assemble',
-      #    'extension': 'asm',
-      #    'inputs': [],
-      #    'outputs': [
-      #      '<(INTERMEDIATE_DIR)/<(RULE_INPUT_ROOT).obj',
-      #    ],
-      #    'action': [
-      #      'nasm.exe',
-      #      '-f win32',
-      #      '-o', '<(INTERMEDIATE_DIR)/<(RULE_INPUT_ROOT).obj',
-      #      '<(RULE_INPUT_PATH)',
-      #    ],
-      #  }
-      #],
-    elif is_x86_64
-      warning(
-        'x86_64 + windows combo does not support ASM yet, please contribute',
-      )
-      asm = 'no-asm'
-      # TODO: Port this for Windows and uncomment
-      # arch_subdir = 'VC-WIN64A'
-      # asm = 'asm'
-      #'rules': [
-      #  {
-      #    'rule_name': 'Assemble',
-      #    'extension': 'asm',
-      #    'inputs': [],
-      #    'outputs': [
-      #      '<(INTERMEDIATE_DIR)/<(RULE_INPUT_ROOT).obj',
-      #    ],
-      #    'action': [
-      #      'nasm.exe',
-      #      '-f win64',
-      #      '-DNEAR',
-      #      '-Ox',
-      #      '-g',
-      #      '-o', '<(INTERMEDIATE_DIR)/<(RULE_INPUT_ROOT).obj',
-      #      '<(RULE_INPUT_PATH)',
-      #    ],
-      #  }
-      #],
-    else
-      asm = 'no-asm'
-    endif
-  else
-    asm = 'no-asm'
-  endif
-elif asm_opt.enabled()
-  error(
-    'Neither GNU Assembler nor Netwide Assembler were found, cannot use use "asm=enabled" option',
-  )
-else
-  asm = 'no-asm'
-endif
-
-# The x86_64 `asm` configs contain AVX-IFMA instructions, which require
-# binutils >= 2.40 or LLVM >= 16 to assemble. With an older assembler use the
-# `asm_avx2` configs, which OpenSSL generates without the AVX-512 and AVX-IFMA
-# code paths.
-if asm == 'asm' and is_x86_64 and not compiler.compiles(
-  'void f(void) { __asm__("{vex} vpmadd52luq 0(%rsi), %ymm1, %ymm3"); }',
-  name: 'assembler supports AVX-IFMA',
-)
-  asm = 'asm_avx2'
-endif
-
-if asm == 'no-asm'
-  defines += ['OPENSSL_NO_ASM']
-  error_message = 'Unsupported arch+OS combo: ' + host_machine.cpu_family() + ' + ' + host_machine.system()
-
-  if is_bsd
-    if is_x86
-      arch_subdir = 'BSD-x86'
-    elif is_x86_64
-      arch_subdir = 'BSD-x86_64'
-    else
-      error(error_message)
-    endif
-  elif is_darwin
-    if is_aarch64
-      arch_subdir = 'darwin64-arm64-cc'
-    elif is_x86_64
-      arch_subdir = 'darwin64-x86_64-cc'
-    elif is_x86
-      arch_subdir = 'darwin-i386-cc'
-    else
-      error(error_message)
-    endif
-  elif is_linux
-    if is_mips64
-      arch_subdir = 'linux64-mips64'
-    elif is_riskv64
-      arch_subdir = 'linux64-riscv64'
-    elif is_s390x
-      arch_subdir = 'linux64-s390x'
-    elif is_aarch64
-      arch_subdir = 'linux-aarch64'
-    elif is_arm
-      arch_subdir = 'linux-armv4'
-    elif is_ppc64
-      arch_subdir = 'linux-ppc64le'
-    elif is_x86
-      arch_subdir = 'linux-elf'
-    elif is_x86_64
-      arch_subdir = 'linux-x86_64'
-    elif is_loongarch64
-      arch_subdir = 'linux64-loongarch64'
-    else
-      error(error_message)
-    endif
-  elif is_sunos
-    if is_x86_64
-      arch_subdir = 'solaris64-x86_64-gcc'
-    elif is_x86
-      arch_subdir = 'solaris-x86-gcc'
-    else
-      error(error_message)
-    endif
-  elif is_windows
-    if is_x86
-      arch_subdir = 'VC-WIN32'
-    elif is_aarch64
-      arch_subdir = 'VC-WIN64-ARM'
-    elif is_x86_64
-      arch_subdir = 'VC-WIN64A'
-    else
-      error(error_message)
-    endif
-  else
-    error(error_message)
-  endif
-
-  message('OpenSSL is configured without ASM support')
-else
-  message('OpenSSL is configured with ASM support')
-endif
-
-subdir('generated-config/archs' / arch_subdir / asm)
-
-# Build options specific to OS, engines are disabled on purpose for the same reasons as `OPENSSL_NO_HW` above
-if is_windows
-  defines += [
-    ## default of Win. See INSTALL in openssl repo.
-    'OPENSSLDIR="C:\\Program Files\\Common Files\\SSL"',
-    'ENGINESDIR="NUL"',
-    'MODULESDIR="NUL"',
-    'OPENSSL_SYS_WIN32',
-    'WIN32_LEAN_AND_MEAN',
-    'L_ENDIAN',
-    '_CRT_SECURE_NO_DEPRECATE',
-    'UNICODE',
-    '_UNICODE',
-  ]
-  if compiler.get_id() == 'msvc'
-    c_args += ['-wd4090', '-Gs0', '-GF', '-Gy', '-nologo']
+if is_bsd
+  if is_x86
+    architecture = 'BSD-x86'
+  elif is_x86_64
+    architecture = 'BSD-x86_64'
   endif
 elif is_darwin
-  defines += [
-    'OPENSSLDIR="/System/Library/OpenSSL/"',
-    'ENGINESDIR="/dev/null"',
-    'MODULESDIR="/dev/null"',
-  ]
-  c_args += ['-Wno-missing-field-initializers']
+  if is_x86
+    architecture = 'darwin-i386-cc'
+  elif is_aarch64
+    architecture = 'darwin64-arm64-cc'
+  elif is_x86_64
+    architecture = 'darwin64-x86_64-cc'
+  endif
+elif is_linux
+  if is_aarch64
+    architecture = 'linux-aarch64'
+  elif is_arm
+    architecture = 'linux-armv4'
+  elif is_ppc64
+    architecture = 'linux-ppc64le'
+  elif is_x86_64
+    architecture = 'linux-x86_64'
+  elif is_x86
+    architecture = 'linux-x86-latomic'
+  elif is_loongarch64
+    architecture = 'linux64-loongarch64'
+  elif is_mips64
+    architecture = 'linux64-mips64'
+  elif is_riscv64
+    architecture = 'linux64-riscv64'
+  elif is_s390x
+    architecture = 'linux64-s390x'
+  endif
 elif is_sunos
-  defines += [
-    'OPENSSLDIR="/etc/ssl"',
-    'ENGINESDIR="/dev/null"',
-    'MODULESDIR="/dev/null"',
-    '__EXTENSIONS__',
-  ]
-else
-  # Linux and others
-  defines += [
-    'OPENSSLDIR="/etc/ssl"',
-    'ENGINESDIR="/dev/null"',
-    'MODULESDIR="/dev/null"',
-  ]
-  c_args += ['-Wno-missing-field-initializers']
-  if compiler.get_id() != 'clang'
-    c_args += ['-Wno-old-style-declaration']
+  if is_x86
+    architecture = 'solaris-x86-gcc'
+  elif is_x86_64
+    architecture = 'solaris64-x86_64-gcc'
+  endif
+elif is_windows
+  if is_x86 or is_x86_64
+    architecture = is_x86 ? 'VC-WIN32' : 'VC-WIN64A'
+    # Windows x86 assembly requires compiler.preprocess() with working compile_args support
+    if is_x86 and meson.version().version_compare('<1.3.2')
+      if asm_opt.enabled()
+        error('Windows x86 assembly requires Meson >= 1.3.2.')
+      else
+        assembler_mode = 'no-asm'
+      endif
+    elif not add_languages(
+      'nasm',
+      native: false,
+      required: asm_opt,
+    )
+      assembler_mode = 'no-asm'
+    endif
+  elif is_aarch64
+    # fallback without assembler
+    architecture = 'VC-WIN64-ARM'
+    assembler_mode = 'no-asm'
+    if asm_opt.allowed()
+      arm64_assembler_args = [
+        '--driver-mode=gcc',
+        '--target=arm64-pc-windows-msvc',
+      ]
+      foreach driver : ['clang-cl', 'clang']
+        # if selected, this assembler program carries down to the preprocessing of assembler files
+        arm64_assembler = find_program(
+          driver,
+          native: true,
+          required: false,
+        )
+        if not arm64_assembler.found()
+          continue
+        endif
+
+        # check the assembler driver for aarch64 support
+        supported_targets = run_command(
+          arm64_assembler,
+          arm64_assembler_args,
+          '--print-targets',
+          check: false,
+        )
+        if supported_targets.returncode() == 0 and supported_targets.stdout().contains(
+          'aarch64 ',
+        )
+          architecture = 'VC-WIN64-CLANGASM-ARM'
+          assembler_mode = 'asm'
+          break
+        endif
+      endforeach
+      if asm_opt.enabled() and assembler_mode == 'no-asm'
+        error(
+          'Windows ARM64 assembly requires clang-cl or clang with AArch64 support.',
+        )
+      endif
+    endif
   endif
 endif
 
-foreach library : openssl_libraries
-  # MSVC fails with "ERROR: C static library 'ws2_32' not found" when `static` is specified at all
-  if compiler.get_id() == 'msvc'
-    dependencies += [compiler.find_library(library)]
+# check, whether host architecture is supported
+if architecture == ''
+  error(
+    'Unsupported CPU/OS combo: ' + host_machine.cpu_family() + ' / ' + host_machine.system(),
+  )
+endif
+
+c_compiler = meson.get_compiler('c')
+
+# probe the assembler for AVX-IFMA support
+if assembler_mode == 'asm' and is_x86_64
+  if is_windows
+    nasm_compiler = meson.get_compiler('nasm')
+    supports_avx_ifma = nasm_compiler.compiles(
+      '{vex} vpmadd52luq ymm3, ymm1, [rsi]',
+      name: 'NASM supports AVX-IFMA',
+    )
   else
-    dependencies += [
-      compiler.find_library(
-        library,
-        static: get_option('default_library') == 'static',
-      ),
-    ]
+    supports_avx_ifma = c_compiler.compiles(
+      'void f(void) { __asm__("{vex} vpmadd52luq 0(%rsi), %ymm1, %ymm3"); }',
+      name: 'C compiler supports AVX-IFMA',
+    )
   endif
-endforeach
-
-# For shared builds, ssl needs some sources of crypto as well.
-# This should be handled by the Node.js generator generate_gypi.pl, but it isn't, as that is meant for static builds.
-# It could be added to the patch for generate_gypi.pl, but it should apply to all architectures anyway.
-if get_option('default_library') in ['shared', 'both']
-  libssl_sources += [
-    'crypto/ctype.c',
-    'crypto/getenv.c',
-    'crypto/hashtable/hashfunc.c',
-    'crypto/packet.c',
-    'crypto/quic_vlint.c',
-    'crypto/rbtree/rbtree.c',
-    'crypto/siphash/siphash.c',
-    'crypto/thread/arch.c',
-    'crypto/thread/arch/thread_win.c',
-    'crypto/thread/arch/thread_posix.c',
-    'crypto/thread/arch/thread_none.c',
-    'crypto/time.c',
-  ]
+  if supports_avx_ifma == false
+    assembler_mode = 'asm_avx2'
+  endif
 endif
 
-# We may need to add some defines for static builds
-if get_option('default_library') == 'static'
-  defines += [
-    'OSSL_CRYPTO_DSO_CONF_H',
-    'DSO_NONE',
-    'DSO_EXTENSION=".so"',
-    'OPENSSL_NO_DSO',
-  ]
+# Prefer a packaged profile when permitted and available.
+configuration_profile = architecture / assembler_mode
+configuration_directory = 'pregenerated-config' / 'archs' / configuration_profile
+fs_module = import('fs')
+use_pregenerated_configuration = (
+  get_option('use_pregenerated_configuration')
+  and fs_module.is_file(configuration_directory / 'meson.build')
+)
+if not use_pregenerated_configuration
+  configuration_directory = 'local-config'
+  profile_file = configuration_directory / 'profile'
+  # (Re)generate the local configuration if it is missing or the wrong profile.
+  # To force regeneration, remove local-config and reconfigure Meson.
+  generate_local_configuration = (
+    not fs_module.is_file(configuration_directory / 'meson.build')
+    or not fs_module.is_file(profile_file)
+    or fs_module.read(profile_file).strip() != configuration_profile
+  )
+  if generate_local_configuration
+    perl_program = find_program(
+      'perl',
+      native: true,
+    )
+    if run_command(
+      perl_program,
+      '-MJSON::PP',
+      '-e',
+      '1',
+      check: false,
+    ).returncode() != 0
+      error(
+        'The OpenSSL generator requires the Perl module JSON::PP (included with Perl 5.14 and newer).',
+      )
+    endif
+    if is_windows
+      make_program = find_program(
+        'nmake',
+        'jom',
+        native: true,
+      )
+    else
+      make_program = find_program(
+        'make',
+        native: true,
+      )
+    endif
+    message(
+      'Locally generating OpenSSL configuration for ' + architecture + ' with ' + assembler_mode + ' ...',
+    )
+    run_command(
+      'generator.py',
+      '--root-directory',
+      meson.current_source_dir(),
+      '--profile',
+      configuration_profile,
+      '--make',
+      make_program.full_path(),
+      '--perl',
+      perl_program.full_path(),
+      check: true,
+    )
+  endif
 endif
 
-foreach define : defines + openssl_defines
-  c_args += ['-D' + define]
+subdir(configuration_directory)
+
+common_c_args = []
+# collect platform specific compiler arguments
+if is_windows
+  if c_compiler.get_argument_syntax() == 'msvc'
+    # Upstream OpenSSL also suppresses C4090 due to false positives.
+    common_c_args += '-wd4090'
+  endif
+elif is_darwin
+  common_c_args += '-Wno-missing-field-initializers'
+elif is_sunos
+  common_c_args += '-D__EXTENSIONS__'
+else
+  common_c_args += '-Wno-missing-field-initializers'
+  if c_compiler.get_id() != 'clang'
+    common_c_args += '-Wno-old-style-declaration'
+  endif
+endif
+
+# collect os-specific directories
+if is_windows
+  null_device = 'NUL'
+  openssl_directory = 'C:\\Program Files\\Common Files\\SSL'
+else
+  null_device = '/dev/null'
+  if is_darwin
+    openssl_directory = '/System/Library/OpenSSL/'
+  else
+    openssl_directory = '/etc/ssl'
+  endif
+endif
+common_c_args += [
+  '-DOPENSSLDIR="@0@"'.format(openssl_directory),
+  '-DENGINESDIR="@0@"'.format(null_device),
+  '-DMODULESDIR="@0@"'.format(null_device),
+]
+
+# collect common dependencies
+common_dependencies = [
+  # all generated OpenSSL configurations have thread support enabled
+  dependency('threads'),
+]
+foreach library : openssl_libraries
+  common_dependencies += [
+    c_compiler.find_library(library),
+  ]
 endforeach
 
-c_args += openssl_cflags
+if is_windows
+  # handle assembler files that need preprocessing by the compiler
+  sources_for_preprocessing = []
+  other_sources = []
+  foreach source : libcrypto_sources
+    if source.endswith('.S')
+      sources_for_preprocessing += source
+    else
+      other_sources += source
+    endif
+  endforeach
+  if sources_for_preprocessing.length() > 0
+    if architecture == 'VC-WIN64-CLANGASM-ARM'
+      # clang preprocesses and assembles in one step
+      foreach directory : libcrypto_include_directories
+        arm64_assembler_args += '-I@0@'.format(
+          meson.current_source_dir() / directory,
+        )
+      endforeach
+      assemble_generator = generator(
+        arm64_assembler,
+        output: '@BASENAME@.obj',
+        depfile: '@BASENAME@.d',
+        arguments: arm64_assembler_args + libcrypto_c_args + [
+          '-MMD',
+          '-MF',
+          '@DEPFILE@',
+          '-c',
+          '@INPUT@',
+          '-o',
+          '@OUTPUT@',
+        ],
+      )
+      libcrypto_sources = other_sources + assemble_generator.process(
+        sources_for_preprocessing,
+      )
+    elif meson.version().version_compare('>=1.3.2')
+      preprocessing_c_args = ['-D__ASSEMBLER__']
+      if c_compiler.get_argument_syntax() == 'msvc'
+        preprocessing_c_args += '/TC'
+      endif
+      libcrypto_sources = other_sources + c_compiler.preprocess(
+        sources_for_preprocessing,
+        output: '@BASENAME@.asm',
+        compile_args: common_c_args + libcrypto_c_args + preprocessing_c_args,
+        include_directories: include_directories(libcrypto_include_directories),
+      )
+    else
+      error('Preprocessing assembly sources requires Meson >= 1.3.2.')
+    endif
+  endif
+  windows_module = import('windows')
+endif
 
-include_directories += openssl_include_directories
+libcrypto_link_depends = []
+libssl_link_depends = []
+libcrypto_kwargs = {}
+libssl_kwargs = {}
+# handle library symbol exports and version resources for shared libraries
+if get_option('default_library') != 'static'
+  if is_windows
+    libcrypto_kwargs += {
+      'vs_module_defs': libcrypto_vs_module_defs,
+    }
+    libssl_kwargs += {
+      'vs_module_defs': libssl_vs_module_defs,
+    }
+    # pass DLL resources directly to the linker to keep them out of static libraries
+    # even if default_library=both
+    foreach compiled_resource : windows_module.compile_resources(
+      libcrypto_winres,
+    )
+      libcrypto_link_args += compiled_resource.full_path()
+      libcrypto_link_depends += compiled_resource
+    endforeach
+    foreach compiled_resource : windows_module.compile_resources(libssl_winres)
+      libssl_link_args += compiled_resource.full_path()
+      libssl_link_depends += compiled_resource
+    endforeach
+  else
+    # add version scripts if set and supported
+    if libcrypto_ld_script != ''
+      libcrypto_link_args += c_compiler.get_supported_link_arguments(
+        '-Wl,--version-script,@0@'.format(
+          meson.current_source_dir() / libcrypto_ld_script,
+        ),
+      )
+      libcrypto_link_depends += libcrypto_ld_script
+    endif
+    if libssl_ld_script != ''
+      libssl_link_args += c_compiler.get_supported_link_arguments(
+        '-Wl,--version-script,@0@'.format(
+          meson.current_source_dir() / libssl_ld_script,
+        ),
+      )
+      libssl_link_depends += libssl_ld_script
+    endif
+  endif
+endif
+
+common_soversion = meson.project_version().split('.')[0] + openssl_soversion_suffix
+
+public_include_directories = [
+  'include',
+  configuration_directory / 'include',
+]
 
 libcrypto_lib = library(
   'crypto',
-  dependencies: dependencies,
+  dependencies: common_dependencies,
   sources: libcrypto_sources,
-  include_directories: include_directories,
-  c_args: c_args,
-  vs_module_defs: 'crypto.def',
+  include_directories: libcrypto_include_directories,
+  c_args: [common_c_args, libcrypto_c_args],
+  link_args: libcrypto_link_args,
+  link_depends: libcrypto_link_depends,
+  kwargs: libcrypto_kwargs,
+  soversion: common_soversion,
+  name_prefix: 'lib',
   install: true,
 )
 
 libcrypto_dep = declare_dependency(
-  include_directories: include_directories,
-  dependencies: dependencies,
+  include_directories: public_include_directories,
+  dependencies: common_dependencies,
   link_with: libcrypto_lib,
 )
 meson.override_dependency('libcrypto', libcrypto_dep)
 
 libssl_lib = library(
   'ssl',
-  dependencies: dependencies + [libcrypto_dep],
+  dependencies: common_dependencies + [libcrypto_dep],
   sources: libssl_sources,
-  include_directories: include_directories,
-  c_args: c_args,
-  vs_module_defs: 'ssl.def',
+  include_directories: libssl_include_directories,
+  c_args: [common_c_args, libssl_c_args],
+  link_args: libssl_link_args,
+  link_depends: libssl_link_depends,
+  kwargs: libssl_kwargs,
+  soversion: common_soversion,
+  name_prefix: 'lib',
   install: true,
 )
 
 libssl_dep = declare_dependency(
-  include_directories: include_directories,
-  dependencies: dependencies + [libcrypto_dep],
+  include_directories: public_include_directories,
+  dependencies: common_dependencies + [libcrypto_dep],
   link_with: libssl_lib,
 )
 meson.override_dependency('libssl', libssl_dep)
@@ -421,16 +423,30 @@ openssl_dep = declare_dependency(
 )
 meson.override_dependency('openssl', openssl_dep)
 
-openssl_cli_directories = include_directories + ['apps/include']
+if get_option('build_cli')
+  if is_windows
+    openssl_sources += windows_module.compile_resources(openssl_winres)
+  endif
+  openssl_cli = executable(
+    'openssl',
+    dependencies: common_dependencies + [openssl_dep],
+    sources: openssl_sources,
+    include_directories: openssl_include_directories,
+    c_args: [common_c_args, openssl_c_args],
+    install: true,
+  )
+  meson.override_find_program('openssl', openssl_cli)
+endif
 
-cli_opt = get_option('build_cli')
-
-openssl_cli = executable(
-  'openssl',
-  build_by_default: cli_opt,
-  dependencies: dependencies + [openssl_dep],
-  sources: openssl_cli_sources,
-  include_directories: openssl_cli_directories,
-  c_args: c_args,
-  install: cli_opt,
+summary(
+  {
+    'OS': host_machine.system(),
+    'CPU family': host_machine.cpu_family(),
+    'architecture': architecture,
+    'assembler mode': assembler_mode,
+    'configuration origin': use_pregenerated_configuration ? 'pre-generated' : 'locally generated',
+    'configuration directory': configuration_directory,
+    'build CLI': get_option('build_cli'),
+  },
+  bool_yn: true,
 )

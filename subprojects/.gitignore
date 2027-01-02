@@ -1,4 +1,4 @@
 /.wraplock
 /*/
 !packagefiles/
-packagefiles/openssl/generated-config
+packagefiles/openssl/pregenerated-config
