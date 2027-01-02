@@ -1,5 +1,28 @@
 #!/usr/bin/env python3
 
+"""Generate OpenSSL build configurations for Meson.
+
+This generator uses OpenSSL's native Configure script to generate
+configdata.pm, containing source lists, include directories, compiler
+arguments and linker arguments required to build OpenSSL. This build
+information is extracted and written to a meson.build file.
+
+The generator also uses OpenSSL's build system to generate all
+required headers, C and assembly sources, linker scripts and Windows
+module definitions. This can be used to build OpenSSL using meson
+without requiring Perl and Make/NMake.
+
+There are two variants of using the generator:
+- with --profile: Generate a single configuration in a given output
+  directory. Meson uses this mode when no pregenerated configuration
+  has been found or pregenerated configuration have been disabled.
+
+- without --profile: Generate all supported configurations for the
+  current operating system family in a given output directory.
+  Windows configurations can only be generated on Windows, all others
+  on any Unix. This mode is used during WrapDB release preparation.
+"""
+
 import argparse
 import json
 import os

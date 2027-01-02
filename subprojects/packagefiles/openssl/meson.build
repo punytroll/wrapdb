@@ -167,7 +167,8 @@ use_pregenerated_configuration = (
 if not use_pregenerated_configuration
   configuration_directory = 'local-config'
   profile_file = configuration_directory / 'profile'
-  # (re)generate the local configuration if it is missing or the wrong profile
+  # (Re)generate the local configuration if it is missing or the wrong profile.
+  # To force regeneration, remove local-config and reconfigure Meson.
   generate_local_configuration = (
     not fs_module.is_file(configuration_directory / 'meson.build')
     or not fs_module.is_file(profile_file)
