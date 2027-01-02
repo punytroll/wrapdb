@@ -3714,6 +3714,9 @@
       "libssl",
       "openssl"
     ],
+    "program_names": [
+      "openssl"
+    ],
     "versions": [
       "3.5.10-2",
       "3.5.10-1",

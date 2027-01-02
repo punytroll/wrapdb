@@ -52,7 +52,7 @@ def run() -> None:
     parser.add_argument('--include', type=Path, help='Merge artifacts from another runner.')
     args = parser.parse_args()
     ci = CIConfig.load()
-    for name, latest_tag in Releases.load().unreleased():
+    for name, _ in Releases.load().unreleased():
         generate_artifacts(name, ci, args.output, args.include)
 
 if __name__ == '__main__':

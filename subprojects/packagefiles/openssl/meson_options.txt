@@ -2,14 +2,14 @@ option(
     'asm',
     type: 'feature',
     value: 'auto',
-    description: 'Enable platform-specific assembly optimizations',
+    description: 'Enable platform-specific assembly optimizations.',
 )
 
 option(
     'build_cli',
     type: 'boolean',
     value: false,
-    description: 'Enable openssl_cli build and install',
+    description: 'Build the openssl program.',
 )
 
 option(

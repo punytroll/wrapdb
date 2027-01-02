@@ -423,20 +423,20 @@ openssl_dep = declare_dependency(
 )
 meson.override_dependency('openssl', openssl_dep)
 
-if is_windows
-  openssl_sources += windows_module.compile_resources(openssl_winres)
+if get_option('build_cli')
+  if is_windows
+    openssl_sources += windows_module.compile_resources(openssl_winres)
+  endif
+  openssl_cli = executable(
+    'openssl',
+    dependencies: common_dependencies + [openssl_dep],
+    sources: openssl_sources,
+    include_directories: openssl_include_directories,
+    c_args: [common_c_args, openssl_c_args],
+    install: true,
+  )
+  meson.override_find_program('openssl', openssl_cli)
 endif
-
-cli_opt = get_option('build_cli')
-openssl_cli = executable(
-  'openssl',
-  build_by_default: cli_opt,
-  dependencies: common_dependencies + [openssl_dep],
-  sources: openssl_sources,
-  include_directories: openssl_include_directories,
-  c_args: [common_c_args, openssl_c_args],
-  install: cli_opt,
-)
 
 summary(
   {
@@ -446,5 +446,7 @@ summary(
     'assembler mode': assembler_mode,
     'configuration origin': use_pregenerated_configuration ? 'pre-generated' : 'locally generated',
     'configuration directory': configuration_directory,
+    'build CLI': get_option('build_cli'),
   },
+  bool_yn: true,
 )
